@@ -89,6 +89,7 @@ export const DEFAULT_STATE = {
     fire: 0.82,
     crackle: 0.88,
     ocean: 0.38,
+    wind: 0.42,
   },
   idleHideMs: 4200,
 };

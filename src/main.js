@@ -52,6 +52,7 @@ function bootstrap() {
   }
 
   const soundscape = new SoundscapeController(DEFAULT_STATE.volumes);
+  soundscape.setMood(mood.id);
 
   let stokeEnergy = 0;
 
@@ -95,6 +96,7 @@ function bootstrap() {
       if (MOOD_PRESETS[moodId]) {
         mood = MOOD_PRESETS[moodId];
         pipeline.setMood(mood);
+        soundscape.setMood(moodId);
       }
     },
     onQualityChange: (qualityId) => {
@@ -177,10 +179,10 @@ function bootstrap() {
       windGust,
     });
 
-    // Update audio combustion coupling at ~20Hz to keep Web Audio automation lightweight
+    // Update audio combustion, swash sync, wind gust, and head-parallax coupling at ~20Hz
     audioSyncAcc += dt;
     if (audioSyncAcc >= 0.05) {
-      soundscape.updateVisualCoupling(fireFlicker, stokeEnergy);
+      soundscape.updateVisualCoupling(fireFlicker, stokeEnergy, windGust, elapsed, cameraOffset.x);
       audioSyncAcc = 0;
     }
 

@@ -1,10 +1,11 @@
-import { createCrackleImpulsePool } from './noise-buffers.js';
+import { createCrackleImpulsePool, createOutdoorCoastalIR } from './noise-buffers.js';
 
 /**
- * Infinite procedural campfire synthesizer:
- * 1. Deep warm flame combustion rumble / roar (coupled to real-time visual flame flicker)
- * 2. Soft resin/sap sizzle & ember hiss
- * 3. Lookahead clustered Poisson crackle, tick, and driftwood pop generator
+ * Physical campfire synthesizer with outdoor beach early-reflection acoustics:
+ * 1. Deep combustion rumble + turbulent flame-vortex air-licking whoosh (live-coupled to flicker & wind)
+ * 2. Delicate sap-pocket / ember hiss + intermittent steam-whistle swells
+ * 3. Lookahead clustered Poisson ticks, pitch-chirped crackles, wood-fiber pops & settling coal clinks
+ * 4. Stereo outdoor sand/log early reflections + subtle camera-parallax head panning
  */
 export class FireSynthesizer {
   constructor(ctx, brownBuffer, pinkBuffer, destination) {
@@ -17,7 +18,10 @@ export class FireSynthesizer {
     this.running = false;
     this.timerId = null;
     this.nextEventTime = 0;
+    this.nextCoalTime = 0;
+    this.nextSizzleTime = 0;
     this.onPopCallback = null;
+    this.lastFlicker = 1.0;
 
     // Master sub-buses
     this.fireBus = ctx.createGain();
@@ -28,17 +32,29 @@ export class FireSynthesizer {
     this.crackleBus.gain.value = this.crackleLevel;
     this.crackleBus.connect(destination);
 
-    // Subtle warm room-air lowpass on crackles so they sit organically on the beach
+    // Subtle head-parallax stereo bias (cameraOffset.x)
+    this.headPanner = ctx.createStereoPanner();
+    this.headPanner.pan.value = 0;
+    this.headPanner.connect(this.crackleBus);
+
+    // Dry direct path + outdoor coastal beach ConvolverNode send (18% wet)
     this.crackleTone = ctx.createBiquadFilter();
     this.crackleTone.type = 'lowpass';
-    this.crackleTone.frequency.value = 8400;
+    this.crackleTone.frequency.value = 9200;
     this.crackleTone.Q.value = 0.5;
-    this.crackleTone.connect(this.crackleBus);
+    this.crackleTone.connect(this.headPanner);
 
-    // Subtle woody warmth shelf
+    this.outdoorConv = ctx.createConvolver();
+    this.outdoorConv.buffer = createOutdoorCoastalIR(ctx);
+    this.outdoorWet = ctx.createGain();
+    this.outdoorWet.gain.value = 0.18;
+    this.crackleTone.connect(this.outdoorConv);
+    this.outdoorConv.connect(this.outdoorWet);
+    this.outdoorWet.connect(this.headPanner);
+
     this.crackleBody = ctx.createBiquadFilter();
     this.crackleBody.type = 'highpass';
-    this.crackleBody.frequency.value = 220;
+    this.crackleBody.frequency.value = 180;
     this.crackleBody.connect(this.crackleTone);
 
     this._buildContinuousLayers(brownBuffer, pinkBuffer);
@@ -47,7 +63,7 @@ export class FireSynthesizer {
   _buildContinuousLayers(brownBuffer, pinkBuffer) {
     const ctx = this.ctx;
 
-    // --- Layer 1A: Deep low-end flame rumble (65Hz .. 230Hz) ---
+    // --- Layer 1A: Deep low-end combustion roar (42Hz .. 210Hz) ---
     this.rumbleSrc = ctx.createBufferSource();
     this.rumbleSrc.buffer = brownBuffer;
     this.rumbleSrc.loop = true;
@@ -58,35 +74,35 @@ export class FireSynthesizer {
 
     this.rumbleLP = ctx.createBiquadFilter();
     this.rumbleLP.type = 'lowpass';
-    this.rumbleLP.frequency.value = 185;
+    this.rumbleLP.frequency.value = 190;
     this.rumbleLP.Q.value = 0.85;
 
     this.rumbleGain = ctx.createGain();
-    this.rumbleGain.gain.value = 0.52;
+    this.rumbleGain.gain.value = 0.48;
 
     this.rumbleSrc.connect(this.rumbleHP);
     this.rumbleHP.connect(this.rumbleLP);
     this.rumbleLP.connect(this.rumbleGain);
     this.rumbleGain.connect(this.fireBus);
 
-    // --- Layer 1B: Mid-warm licking flame air flutter (200Hz .. 620Hz) ---
-    this.flameMidSrc = ctx.createBufferSource();
-    this.flameMidSrc.buffer = pinkBuffer;
-    this.flameMidSrc.loop = true;
+    // --- Layer 1B: Turbulent flame-tongue vortex whoosh ("ボワッ / フワッ" airflow flutter) ---
+    this.vortexSrc = ctx.createBufferSource();
+    this.vortexSrc.buffer = pinkBuffer;
+    this.vortexSrc.loop = true;
 
-    this.flameMidBP = ctx.createBiquadFilter();
-    this.flameMidBP.type = 'bandpass';
-    this.flameMidBP.frequency.value = 310;
-    this.flameMidBP.Q.value = 0.95;
+    this.vortexBP = ctx.createBiquadFilter();
+    this.vortexBP.type = 'bandpass';
+    this.vortexBP.frequency.value = 285;
+    this.vortexBP.Q.value = 0.85;
 
-    this.flameMidGain = ctx.createGain();
-    this.flameMidGain.gain.value = 0.14;
+    this.vortexGain = ctx.createGain();
+    this.vortexGain.gain.value = 0.14;
 
-    this.flameMidSrc.connect(this.flameMidBP);
-    this.flameMidBP.connect(this.flameMidGain);
-    this.flameMidGain.connect(this.fireBus);
+    this.vortexSrc.connect(this.vortexBP);
+    this.vortexBP.connect(this.vortexGain);
+    this.vortexGain.connect(this.fireBus);
 
-    // --- Layer 2: Delicate ember & sap hiss ("チリチリ… ジュワ…") ---
+    // --- Layer 2: Delicate ember & sap hiss + automated sizzle swells ("チリチリ… ジュワッ…") ---
     this.hissSrc = ctx.createBufferSource();
     this.hissSrc.buffer = pinkBuffer;
     this.hissSrc.loop = true;
@@ -94,26 +110,48 @@ export class FireSynthesizer {
 
     this.hissHP = ctx.createBiquadFilter();
     this.hissHP.type = 'highpass';
-    this.hissHP.frequency.value = 2800;
+    this.hissHP.frequency.value = 2600;
 
     this.hissLP = ctx.createBiquadFilter();
     this.hissLP.type = 'lowpass';
-    this.hissLP.frequency.value = 7600;
+    this.hissLP.frequency.value = 7800;
 
     this.hissGain = ctx.createGain();
-    this.hissGain.gain.value = 0.032;
+    this.hissGain.gain.value = 0.028;
 
     this.hissSrc.connect(this.hissHP);
     this.hissHP.connect(this.hissLP);
     this.hissLP.connect(this.hissGain);
-    this.hissGain.connect(this.crackleBus);
+    this.hissGain.connect(this.headPanner);
+
+    // Localized wood-sap whistle/sizzle jet (swells intermittently before bursting!)
+    this.sapSrc = ctx.createBufferSource();
+    this.sapSrc.buffer = pinkBuffer;
+    this.sapSrc.loop = true;
+    this.sapSrc.playbackRate.value = 1.15;
+
+    this.sapBP = ctx.createBiquadFilter();
+    this.sapBP.type = 'bandpass';
+    this.sapBP.frequency.value = 3800;
+    this.sapBP.Q.value = 4.2;
+
+    this.sapGain = ctx.createGain();
+    this.sapGain.gain.value = 0.0001;
+
+    this.sapPan = ctx.createStereoPanner();
+    this.sapPan.pan.value = 0.0;
+
+    this.sapSrc.connect(this.sapBP);
+    this.sapBP.connect(this.sapGain);
+    this.sapGain.connect(this.sapPan);
+    this.sapPan.connect(this.crackleBody);
 
     // Organic slow LFOs breathing life into flame rumble & hiss
     this.lfo1 = ctx.createOscillator();
     this.lfo1.type = 'sine';
     this.lfo1.frequency.value = 0.29;
     this.lfo1Gain = ctx.createGain();
-    this.lfo1Gain.gain.value = 42;
+    this.lfo1Gain.gain.value = 44;
     this.lfo1.connect(this.lfo1Gain);
     this.lfo1Gain.connect(this.rumbleLP.frequency);
 
@@ -121,7 +159,7 @@ export class FireSynthesizer {
     this.lfo2.type = 'sine';
     this.lfo2.frequency.value = 0.17;
     this.lfo2Gain = ctx.createGain();
-    this.lfo2Gain.gain.value = 0.012;
+    this.lfo2Gain.gain.value = 0.010;
     this.lfo2.connect(this.lfo2Gain);
     this.lfo2Gain.connect(this.hissGain.gain);
   }
@@ -132,13 +170,16 @@ export class FireSynthesizer {
     const now = this.ctx.currentTime;
 
     this.rumbleSrc.start(now, Math.random() * 5);
-    this.flameMidSrc.start(now, Math.random() * 6);
+    this.vortexSrc.start(now, Math.random() * 6);
     this.hissSrc.start(now, Math.random() * 7);
+    this.sapSrc.start(now, Math.random() * 4);
     this.lfo1.start(now);
     this.lfo2.start(now);
 
     this.nextEventTime = now + 0.08;
-    this.timerId = window.setInterval(() => this._scheduleCrackles(), 80);
+    this.nextCoalTime = now + 7.5 + Math.random() * 8.0;
+    this.nextSizzleTime = now + 2.5 + Math.random() * 3.5;
+    this.timerId = window.setInterval(() => this._scheduleEvents(), 80);
   }
 
   onPop(callback) {
@@ -155,46 +196,58 @@ export class FireSynthesizer {
     this.crackleBus.gain.setTargetAtTime(this.crackleLevel, this.ctx.currentTime, 0.08);
   }
 
-  updateCoupling(fireFlicker, stoke) {
+  updateCoupling(fireFlicker, stoke, windGust = 0.35, cameraOffsetX = 0) {
     if (!this.running) return;
     const now = this.ctx.currentTime;
-    const flare = Math.max(0.65, Math.min(1.6, fireFlicker + stoke * 0.45));
-    this.rumbleGain.gain.setTargetAtTime(0.46 * flare, now, 0.09);
-    this.flameMidGain.gain.setTargetAtTime(0.11 * flare + stoke * 0.09, now, 0.09);
-    this.flameMidBP.frequency.setTargetAtTime(280 + flare * 95 + stoke * 140, now, 0.12);
+    const flare = Math.max(0.65, Math.min(1.65, fireFlicker + stoke * 0.48));
+    const flickerSurge = Math.max(0, fireFlicker - this.lastFlicker) * 4.5;
+    this.lastFlicker = fireFlicker;
+
+    this.rumbleGain.gain.setTargetAtTime(0.44 * flare + windGust * 0.08, now, 0.09);
+    // Vortex whoosh breathes warmly with flame flare surges & coastal wind gusts!
+    const vortexTarget = 0.10 * flare + stoke * 0.11 + flickerSurge * 0.08 + windGust * 0.06;
+    this.vortexGain.gain.setTargetAtTime(Math.min(0.32, vortexTarget), now, 0.08);
+    this.vortexBP.frequency.setTargetAtTime(240 + flare * 115 + stoke * 165 + windGust * 95, now, 0.10);
+
+    // Subtle binaural shift when user moves head slightly left/right
+    this.headPanner.pan.setTargetAtTime(Math.max(-0.18, Math.min(0.18, -cameraOffsetX * 0.14)), now, 0.14);
   }
 
   triggerStoke() {
     if (!this.running) return;
     const now = this.ctx.currentTime;
 
-    // Warm flame whoosh & fresh flurry of lively driftwood crackles
-    this.rumbleLP.frequency.setTargetAtTime(340, now, 0.08);
-    this.rumbleLP.frequency.setTargetAtTime(185, now + 0.55, 0.45);
+    this.rumbleLP.frequency.setTargetAtTime(360, now, 0.08);
+    this.rumbleLP.frequency.setTargetAtTime(190, now + 0.60, 0.48);
 
-    const flurryCount = 7 + Math.floor(Math.random() * 5);
+    const flurryCount = 8 + Math.floor(Math.random() * 5);
     let t = now + 0.03;
     for (let i = 0; i < flurryCount; i++) {
       const kind = i === 0 || Math.random() < 0.35 ? 'pop' : 'crackle';
       this._playImpulse(kind, t, 0.72 + Math.random() * 0.42);
       t += 0.032 + Math.random() * 0.095;
     }
+
+    // Fresh logs also cause 1-2 delicate charcoal shifts right after stoke
+    this._playImpulse('coal', now + 0.28 + Math.random() * 0.25, 0.45 + Math.random() * 0.30);
+    if (Math.random() < 0.65) {
+      this._playImpulse('coal', now + 0.75 + Math.random() * 0.45, 0.35 + Math.random() * 0.25);
+    }
   }
 
-  _scheduleCrackles() {
+  _scheduleEvents() {
     if (!this.running || this.ctx.state !== 'running') return;
-    const horizon = this.ctx.currentTime + 0.24;
+    const now = this.ctx.currentTime;
+    const horizon = now + 0.24;
 
     while (this.nextEventTime < horizon) {
       const roll = Math.random();
 
       if (roll < 0.56) {
-        // Delicate ember tick ("チリッ / ピチッ")
-        this._playImpulse('tick', this.nextEventTime, 0.25 + Math.random() * 0.48);
+        this._playImpulse('tick', this.nextEventTime, 0.26 + Math.random() * 0.48);
         this.nextEventTime += 0.045 + Math.random() * 0.17;
       } else if (roll < 0.89) {
-        // Crisp campfire crackle ("パチッ"), often arriving in natural 2..4 burst clusters!
-        const cluster = Math.random() < 0.48 ? 2 + Math.floor(Math.random() * 3) : 1;
+        const cluster = Math.random() < 0.50 ? 2 + Math.floor(Math.random() * 3) : 1;
         let t = this.nextEventTime;
         for (let c = 0; c < cluster; c++) {
           const amp = (0.38 + Math.random() * 0.55) * (c === 0 ? 1.0 : 0.78);
@@ -203,13 +256,11 @@ export class FireSynthesizer {
         }
         this.nextEventTime = t + 0.08 + Math.random() * 0.34;
       } else {
-        // Satisfying deeper dry driftwood pop/snap ("バキッ / ポキッ")
         const popAmp = 0.58 + Math.random() * 0.42;
         this._playImpulse('pop', this.nextEventTime, popAmp);
 
-        // Trigger visual spark burst synchronized to audible wood pop
         if (this.onPopCallback) {
-          const delayMs = Math.max(0, (this.nextEventTime - this.ctx.currentTime) * 1000);
+          const delayMs = Math.max(0, (this.nextEventTime - now) * 1000);
           window.setTimeout(() => {
             if (this.running && this.onPopCallback) {
               this.onPopCallback(popAmp);
@@ -217,12 +268,36 @@ export class FireSynthesizer {
           }, delayMs);
         }
 
-        // Occasional tiny trailing crackle right after a wood split
         if (Math.random() < 0.65) {
           this._playImpulse('crackle', this.nextEventTime + 0.038 + Math.random() * 0.05, 0.45);
         }
         this.nextEventTime += 0.22 + Math.random() * 0.68;
       }
+    }
+
+    // Schedule intermittent localized wood-sap/steam sizzle swells ("ジュワワ… ピシッ")
+    if (now >= this.nextSizzleTime) {
+      const swellStart = now + 0.05;
+      const swellDur = 1.4 + Math.random() * 1.8;
+      const fBase = 2400 + Math.random() * 3200;
+      const peakGain = 0.014 + Math.random() * 0.016;
+      this.sapPan.pan.setValueAtTime((Math.random() * 2 - 1) * 0.38, swellStart);
+      this.sapBP.frequency.setValueAtTime(fBase, swellStart);
+      this.sapBP.frequency.linearRampToValueAtTime(fBase * (1.15 + Math.random() * 0.25), swellStart + swellDur * 0.75);
+      this.sapGain.gain.cancelScheduledValues(swellStart);
+      this.sapGain.gain.setValueAtTime(0.0001, swellStart);
+      this.sapGain.gain.linearRampToValueAtTime(peakGain, swellStart + swellDur * 0.65);
+      this.sapGain.gain.exponentialRampToValueAtTime(0.0001, swellStart + swellDur);
+      if (Math.random() < 0.7) {
+        this._playImpulse('crackle', swellStart + swellDur * 0.68, 0.46 + Math.random() * 0.32);
+      }
+      this.nextSizzleTime = swellStart + swellDur + 2.8 + Math.random() * 5.2;
+    }
+
+    // Schedule occasional delicate settling charcoal clinks
+    if (now >= this.nextCoalTime) {
+      this._playImpulse('coal', now + 0.08, 0.35 + Math.random() * 0.32);
+      this.nextCoalTime = now + 9.0 + Math.random() * 14.0;
     }
   }
 
@@ -233,32 +308,37 @@ export class FireSynthesizer {
         ? this.impulses.pops
         : kind === 'crackle'
           ? this.impulses.crackles
-          : this.impulses.ticks;
+          : kind === 'coal'
+            ? this.impulses.coals
+            : this.impulses.ticks;
     const buffer = bank[Math.floor(Math.random() * bank.length)];
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.value = 0.78 + Math.random() * 0.52;
+    src.playbackRate.value = 0.80 + Math.random() * 0.48;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     if (kind === 'pop') {
-      filter.frequency.value = 820 + Math.random() * 1450;
-      filter.Q.value = 0.85 + Math.random() * 1.1;
+      filter.frequency.value = 740 + Math.random() * 1350;
+      filter.Q.value = 0.75 + Math.random() * 0.95;
     } else if (kind === 'crackle') {
-      filter.frequency.value = 1900 + Math.random() * 3400;
-      filter.Q.value = 0.7 + Math.random() * 1.3;
+      filter.frequency.value = 1850 + Math.random() * 3400;
+      filter.Q.value = 0.65 + Math.random() * 1.1;
+    } else if (kind === 'coal') {
+      filter.frequency.value = 1200 + Math.random() * 1800;
+      filter.Q.value = 1.2 + Math.random() * 1.0;
     } else {
-      filter.frequency.value = 3400 + Math.random() * 4200;
-      filter.Q.value = 0.9 + Math.random() * 1.4;
+      filter.frequency.value = 3400 + Math.random() * 4400;
+      filter.Q.value = 0.8 + Math.random() * 1.2;
     }
 
     const gain = ctx.createGain();
-    gain.gain.value = gainAmount * (kind === 'pop' ? 0.82 : kind === 'crackle' ? 0.68 : 0.44);
+    const scale = kind === 'pop' ? 0.84 : kind === 'crackle' ? 0.68 : kind === 'coal' ? 0.56 : 0.44;
+    gain.gain.value = gainAmount * scale;
 
-    // Subtle spatial positioning inside the campfire footprint (slightly wider for pops)
     const panner = ctx.createStereoPanner();
-    const spread = kind === 'pop' ? 0.44 : 0.34;
+    const spread = kind === 'pop' ? 0.48 : kind === 'coal' ? 0.36 : 0.34;
     panner.pan.value = (Math.random() * 2 - 1) * spread;
 
     src.connect(filter);
@@ -277,8 +357,9 @@ export class FireSynthesizer {
     }
     try {
       this.rumbleSrc.stop();
-      this.flameMidSrc.stop();
+      this.vortexSrc.stop();
       this.hissSrc.stop();
+      this.sapSrc.stop();
       this.lfo1.stop();
       this.lfo2.stop();
     } catch {

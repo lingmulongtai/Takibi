@@ -1,19 +1,22 @@
 import { createBrownNoiseBuffer, createPinkNoiseBuffer } from './noise-buffers.js';
 import { FireSynthesizer } from './fire-synth.js';
 import { OceanSynthesizer } from './ocean-synth.js';
+import { WindAmbienceSynthesizer } from './wind-synth.js';
 
 /**
  * Master procedural beach-campfire soundscape controller.
  * Handles Web Audio autoplay unlock, soft master compression & warm mastering EQ,
- * click-free fade-ins/mutes, and real-time audio-visual synchronization hooks.
+ * click-free fade-ins/mutes, mood adaptation, and real-time audio-visual coupling.
  */
 export class SoundscapeController {
   constructor(initialVolumes) {
     this.volumes = { ...initialVolumes };
+    this.moodId = 'twilight';
     this.ctx = null;
     this.masterGain = null;
     this.fireSynth = null;
     this.oceanSynth = null;
+    this.windSynth = null;
     this.unlocked = false;
     this.muted = false;
     this.popHandler = null;
@@ -44,6 +47,9 @@ export class SoundscapeController {
       this.unlocked = true;
       this.fireSynth.start();
       this.oceanSynth.start();
+      this.windSynth.start();
+      this.windSynth.setMood(this.moodId);
+
       // Velvety 1.2s fade-in so sound blooms warmly rather than snapping on
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
@@ -92,8 +98,12 @@ export class SoundscapeController {
       this.fireSynth.onPop(this.popHandler);
     }
 
-    this.oceanSynth = new OceanSynthesizer(ctx, pink, warmth);
+    this.oceanSynth = new OceanSynthesizer(ctx, pink, brown, warmth);
     this.oceanSynth.setVolume(this.volumes.ocean);
+
+    this.windSynth = new WindAmbienceSynthesizer(ctx, brown, pink, warmth);
+    this.windSynth.setVolume(this.volumes.wind ?? 0.42);
+    this.windSynth.setMood(this.moodId);
   }
 
   setMuted(muted) {
@@ -109,6 +119,13 @@ export class SoundscapeController {
     return this.muted;
   }
 
+  setMood(moodId) {
+    this.moodId = moodId;
+    if (this.windSynth) {
+      this.windSynth.setMood(moodId);
+    }
+  }
+
   setVolume(channel, value) {
     const clamped = Math.max(0, Math.min(1, Number(value)));
     this.volumes[channel] = clamped;
@@ -120,12 +137,21 @@ export class SoundscapeController {
       this.fireSynth.setCrackleVolume(clamped);
     } else if (channel === 'ocean' && this.oceanSynth) {
       this.oceanSynth.setVolume(clamped);
+    } else if (channel === 'wind' && this.windSynth) {
+      this.windSynth.setVolume(clamped);
     }
   }
 
-  updateVisualCoupling(fireFlicker, stoke) {
-    if (this.fireSynth && this.unlocked && !this.muted) {
-      this.fireSynth.updateCoupling(fireFlicker, stoke);
+  updateVisualCoupling(fireFlicker, stoke, windGust = 0.35, elapsed = 0, cameraOffsetX = 0) {
+    if (!this.unlocked || this.muted) return;
+    if (this.fireSynth) {
+      this.fireSynth.updateCoupling(fireFlicker, stoke, windGust, cameraOffsetX);
+    }
+    if (this.oceanSynth) {
+      this.oceanSynth.updateVisualSync(elapsed);
+    }
+    if (this.windSynth) {
+      this.windSynth.updateCoupling(windGust);
     }
   }
 
@@ -138,6 +164,7 @@ export class SoundscapeController {
   destroy() {
     if (this.fireSynth) this.fireSynth.destroy();
     if (this.oceanSynth) this.oceanSynth.destroy();
+    if (this.windSynth) this.windSynth.destroy();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
     }

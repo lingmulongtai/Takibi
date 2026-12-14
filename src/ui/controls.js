@@ -23,9 +23,11 @@ export class ControlsController {
       sliderFire: document.getElementById('slider-fire'),
       sliderCrackle: document.getElementById('slider-crackle'),
       sliderOcean: document.getElementById('slider-ocean'),
+      sliderWind: document.getElementById('slider-wind'),
       valFire: document.getElementById('val-fire'),
       valCrackle: document.getElementById('val-crackle'),
       valOcean: document.getElementById('val-ocean'),
+      valWind: document.getElementById('val-wind'),
       moodButtons: Array.from(document.querySelectorAll('[data-mood]')),
       qualityButtons: Array.from(document.querySelectorAll('[data-quality]')),
     };
@@ -73,6 +75,7 @@ export class ControlsController {
     bindSlider(this.els.sliderFire, this.els.valFire, 'fire');
     bindSlider(this.els.sliderCrackle, this.els.valCrackle, 'crackle');
     bindSlider(this.els.sliderOcean, this.els.valOcean, 'ocean');
+    bindSlider(this.els.sliderWind, this.els.valWind, 'wind');
 
     for (const btn of this.els.moodButtons) {
       btn.addEventListener('click', () => {
@@ -111,9 +114,11 @@ export class ControlsController {
     if (this.els.sliderFire) this.els.sliderFire.value = String(v.fire);
     if (this.els.sliderCrackle) this.els.sliderCrackle.value = String(v.crackle);
     if (this.els.sliderOcean) this.els.sliderOcean.value = String(v.ocean);
+    if (this.els.sliderWind) this.els.sliderWind.value = String(v.wind ?? 0.42);
     if (this.els.valFire) this.els.valFire.textContent = `${Math.round(v.fire * 100)}%`;
     if (this.els.valCrackle) this.els.valCrackle.textContent = `${Math.round(v.crackle * 100)}%`;
     if (this.els.valOcean) this.els.valOcean.textContent = `${Math.round(v.ocean * 100)}%`;
+    if (this.els.valWind) this.els.valWind.textContent = `${Math.round((v.wind ?? 0.42) * 100)}%`;
   }
 
   setSoundState({ unlocked, muted }) {

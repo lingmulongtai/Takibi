@@ -1,42 +1,47 @@
 /**
- * Infinite procedural coastal twilight surf synthesizer.
- * Blends a soft distant ocean horizon bed with individually scheduled organic rolling
- * swells (gentle rise -> airy frothy crest break -> receding wet sand wash).
+ * Visually coupled 3-stage procedural coastal twilight surf synthesizer:
+ * Synchronizes primary wave arrivals with the shader's coastal swash cycle (period ~8.05s)
+ * and synthesizes each breaking wave across three distinct acoustic stages:
+ *   1. Offshore plunging breaker body & sub-bass mass (55..195 Hz, peeling lateral pan)
+ *   2. Turbulent whitewater crest roar (220..1350 Hz)
+ *   3. Effervescent wet-sand foam & micro-bubble fizz (1600..7200 Hz) during backwash
  */
 export class OceanSynthesizer {
-  constructor(ctx, pinkBuffer, destination) {
+  constructor(ctx, pinkBuffer, brownBuffer, destination) {
     this.ctx = ctx;
     this.pinkBuffer = pinkBuffer;
+    this.brownBuffer = brownBuffer;
     this.destination = destination;
     this.level = 0.38;
     this.running = false;
     this.timerId = null;
     this.nextWaveTime = 0;
+    this.visualTime = 0;
+    this.lastSyncAt = 0;
 
     this.bus = ctx.createGain();
     this.bus.gain.value = this.level;
     this.bus.connect(destination);
 
-    // Keep surf warm, soft, and distant behind the campfire
     this.masterLP = ctx.createBiquadFilter();
     this.masterLP.type = 'lowpass';
-    this.masterLP.frequency.value = 3400;
+    this.masterLP.frequency.value = 5400;
     this.masterLP.Q.value = 0.5;
     this.masterLP.connect(this.bus);
 
     this.masterHP = ctx.createBiquadFilter();
     this.masterHP.type = 'highpass';
-    this.masterHP.frequency.value = 55;
+    this.masterHP.frequency.value = 48;
     this.masterHP.connect(this.masterLP);
 
-    // Continuous subtle far-sea ambient bed
+    // Distant deep ocean rumble horizon bed
     this.bedSrc = ctx.createBufferSource();
-    this.bedSrc.buffer = pinkBuffer;
+    this.bedSrc.buffer = brownBuffer;
     this.bedSrc.loop = true;
 
     this.bedFilter = ctx.createBiquadFilter();
     this.bedFilter.type = 'lowpass';
-    this.bedFilter.frequency.value = 260;
+    this.bedFilter.frequency.value = 185;
 
     this.bedGain = ctx.createGain();
     this.bedGain.gain.value = 0.24;
@@ -50,13 +55,13 @@ export class OceanSynthesizer {
     if (this.running) return;
     this.running = true;
     const now = this.ctx.currentTime;
+    this.lastSyncAt = now;
     this.bedSrc.start(now, Math.random() * 6);
 
-    // Schedule first wave gently right away
-    this._spawnWave(now + 0.35);
-    this.nextWaveTime = now + 5.6 + Math.random() * 3.2;
-
-    this.timerId = window.setInterval(() => this._scheduleWaves(), 650);
+    // Trigger initial wave cleanly and anchor cadence to visual swash period (~8.05s)
+    this._spawnWave(now + 0.35, 0.85);
+    this.nextWaveTime = now + 5.8;
+    this.timerId = window.setInterval(() => this._scheduleWaves(), 500);
   }
 
   setVolume(v) {
@@ -64,59 +69,137 @@ export class OceanSynthesizer {
     this.bus.gain.setTargetAtTime(this.level, this.ctx.currentTime, 0.12);
   }
 
+  updateVisualSync(elapsed) {
+    this.visualTime = elapsed;
+    this.lastSyncAt = this.ctx.currentTime;
+  }
+
   _scheduleWaves() {
     if (!this.running || this.ctx.state !== 'running') return;
-    const horizon = this.ctx.currentTime + 1.8;
+    const now = this.ctx.currentTime;
+    const horizon = now + 1.8;
 
     while (this.nextWaveTime < horizon) {
-      this._spawnWave(this.nextWaveTime);
-      this.nextWaveTime += 6.2 + Math.random() * 5.2;
+      // Visual swash peaks around sin(visualTime * 0.78) ~ 1 (period ~ 8.055s)
+      const estVisualAtWave = this.visualTime + (this.nextWaveTime - this.lastSyncAt);
+      const setMod = 0.72 + 0.28 * Math.sin(estVisualAtWave * 0.19);
+      this._spawnWave(this.nextWaveTime, setMod);
+
+      // Keep phase gently anchored near visual 8.055s swash cycle with natural set-wave jitter
+      const period = 8.055;
+      const targetPhase = Math.PI * 0.35;
+      const curPhase = ((estVisualAtWave * 0.78) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      const phaseDiff = ((targetPhase - curPhase + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      const nextStep = period + (phaseDiff / 0.78) * 0.25 + (Math.random() - 0.5) * 1.3;
+      this.nextWaveTime += Math.max(5.2, Math.min(10.5, nextStep));
     }
   }
 
-  _spawnWave(startTime) {
+  _spawnWave(startTime, setIntensity = 0.85) {
     const ctx = this.ctx;
-    const swellDur = 2.3 + Math.random() * 1.4;
-    const crestDur = 0.85 + Math.random() * 0.65;
-    const washDur = 3.8 + Math.random() * 2.4;
+    const swellDur = 2.2 + Math.random() * 1.1;
+    const crestDur = 0.80 + Math.random() * 0.55;
+    const washDur = 4.2 + Math.random() * 2.2;
     const totalDur = swellDur + crestDur + washDur;
 
-    const src = ctx.createBufferSource();
-    src.buffer = this.pinkBuffer;
-    src.loop = true;
-    src.playbackRate.value = 0.86 + Math.random() * 0.24;
+    // Lateral peeling pan along beach shoreline
+    const startPan = (Math.random() - 0.5) * 0.74;
+    const endPan = Math.max(-0.62, Math.min(0.62, startPan + (Math.random() < 0.5 ? -1 : 1) * (0.28 + Math.random() * 0.34)));
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 0.65;
+    // --- Stage 1: Offshore plunging low-end breaker body (55..195Hz) ---
+    const subSrc = ctx.createBufferSource();
+    subSrc.buffer = this.brownBuffer;
+    subSrc.loop = true;
+    subSrc.playbackRate.value = 0.88 + Math.random() * 0.22;
 
-    const peakFreq = 920 + Math.random() * 720;
-    filter.frequency.setValueAtTime(160, startTime);
-    filter.frequency.exponentialRampToValueAtTime(420, startTime + swellDur);
-    filter.frequency.exponentialRampToValueAtTime(peakFreq, startTime + swellDur + crestDur);
-    filter.frequency.exponentialRampToValueAtTime(150, startTime + totalDur);
+    const subLP = ctx.createBiquadFilter();
+    subLP.type = 'lowpass';
+    subLP.frequency.setValueAtTime(75, startTime);
+    subLP.frequency.exponentialRampToValueAtTime(190, startTime + swellDur * 0.92);
+    subLP.frequency.exponentialRampToValueAtTime(65, startTime + swellDur + crestDur + 1.8);
 
-    const env = ctx.createGain();
-    const peakGain = 0.22 + Math.random() * 0.16;
-    env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(peakGain * 0.55, startTime + swellDur);
-    env.gain.linearRampToValueAtTime(peakGain, startTime + swellDur + crestDur * 0.65);
-    env.gain.exponentialRampToValueAtTime(0.0008, startTime + totalDur);
+    const subEnv = ctx.createGain();
+    const subPeak = (0.26 + Math.random() * 0.14) * setIntensity;
+    subEnv.gain.setValueAtTime(0.0001, startTime);
+    subEnv.gain.linearRampToValueAtTime(subPeak, startTime + swellDur * 0.95);
+    subEnv.gain.exponentialRampToValueAtTime(0.0006, startTime + swellDur + crestDur + 2.1);
 
-    // Gently pan the breaking wave slightly across the wide beach shoreline
-    const panner = ctx.createStereoPanner();
-    const startPan = (Math.random() - 0.5) * 0.68;
-    const endPan = Math.max(-0.55, Math.min(0.55, startPan + (Math.random() - 0.5) * 0.5));
-    panner.pan.setValueAtTime(startPan, startTime);
-    panner.pan.linearRampToValueAtTime(endPan, startTime + totalDur);
+    const subPan = ctx.createStereoPanner();
+    subPan.pan.setValueAtTime(startPan, startTime);
+    subPan.pan.linearRampToValueAtTime(endPan * 0.7, startTime + swellDur + crestDur + 1.2);
 
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(panner);
-    panner.connect(this.masterHP);
+    subSrc.connect(subLP);
+    subLP.connect(subEnv);
+    subEnv.connect(subPan);
+    subPan.connect(this.masterHP);
+    subSrc.start(startTime, Math.random() * 7);
+    subSrc.stop(startTime + swellDur + crestDur + 2.3);
 
-    src.start(startTime, Math.random() * 8);
-    src.stop(startTime + totalDur + 0.15);
+    // --- Stage 2: Turbulent crest whitewater roar (220..1350Hz) ---
+    const crestSrc = ctx.createBufferSource();
+    crestSrc.buffer = this.pinkBuffer;
+    crestSrc.loop = true;
+    crestSrc.playbackRate.value = 0.85 + Math.random() * 0.26;
+
+    const crestLP = ctx.createBiquadFilter();
+    crestLP.type = 'lowpass';
+    crestLP.Q.value = 0.65;
+    crestLP.frequency.setValueAtTime(180, startTime);
+    crestLP.frequency.exponentialRampToValueAtTime(420, startTime + swellDur);
+    crestLP.frequency.exponentialRampToValueAtTime(980 + Math.random() * 480, startTime + swellDur + crestDur);
+    crestLP.frequency.exponentialRampToValueAtTime(175, startTime + totalDur);
+
+    const crestEnv = ctx.createGain();
+    const crestPeak = (0.20 + Math.random() * 0.14) * setIntensity;
+    crestEnv.gain.setValueAtTime(0.0001, startTime);
+    crestEnv.gain.linearRampToValueAtTime(crestPeak * 0.50, startTime + swellDur);
+    crestEnv.gain.linearRampToValueAtTime(crestPeak, startTime + swellDur + crestDur * 0.65);
+    crestEnv.gain.exponentialRampToValueAtTime(0.0008, startTime + totalDur);
+
+    const crestPan = ctx.createStereoPanner();
+    crestPan.pan.setValueAtTime(startPan, startTime);
+    crestPan.pan.linearRampToValueAtTime(endPan, startTime + totalDur);
+
+    crestSrc.connect(crestLP);
+    crestLP.connect(crestEnv);
+    crestEnv.connect(crestPan);
+    crestPan.connect(this.masterHP);
+    crestSrc.start(startTime, Math.random() * 8);
+    crestSrc.stop(startTime + totalDur + 0.15);
+
+    // --- Stage 3: Effervescent wet-sand foam & receding bubble fizz (1600..7200Hz) ---
+    const fizzStart = startTime + swellDur + crestDur * 0.45;
+    const fizzDur = washDur + 0.8;
+    const fizzSrc = ctx.createBufferSource();
+    fizzSrc.buffer = this.pinkBuffer;
+    fizzSrc.loop = true;
+    fizzSrc.playbackRate.value = 1.05 + Math.random() * 0.25;
+
+    const fizzHP = ctx.createBiquadFilter();
+    fizzHP.type = 'highpass';
+    fizzHP.frequency.value = 1650;
+
+    const fizzLP = ctx.createBiquadFilter();
+    fizzLP.type = 'lowpass';
+    fizzLP.frequency.setValueAtTime(4800, fizzStart);
+    fizzLP.frequency.exponentialRampToValueAtTime(1950, fizzStart + fizzDur);
+
+    const fizzEnv = ctx.createGain();
+    const fizzPeak = (0.042 + Math.random() * 0.028) * setIntensity;
+    fizzEnv.gain.setValueAtTime(0.0001, fizzStart);
+    fizzEnv.gain.linearRampToValueAtTime(fizzPeak, fizzStart + 0.55);
+    fizzEnv.gain.exponentialRampToValueAtTime(0.0004, fizzStart + fizzDur);
+
+    const fizzPan = ctx.createStereoPanner();
+    fizzPan.pan.setValueAtTime(endPan * 0.8, fizzStart);
+
+    fizzSrc.connect(fizzHP);
+    fizzHP.connect(fizzLP);
+    fizzLP.connect(fizzEnv);
+    fizzEnv.connect(fizzPan);
+    fizzPan.connect(this.masterHP);
+    fizzSrc.start(fizzStart, Math.random() * 9);
+    fizzSrc.stop(fizzStart + fizzDur + 0.15);
   }
 
   destroy() {
