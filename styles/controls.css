@@ -230,7 +230,7 @@ body.ui-hidden .hud {
 
 .slider-row {
   display: grid;
-  grid-template-columns: 58px 1fr 34px;
+  grid-template-columns: 70px 1fr 34px;
   align-items: center;
   gap: 10px;
   font-size: 12px;
@@ -239,6 +239,7 @@ body.ui-hidden .hud {
 
 .slider-row__label {
   letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .slider-row__value {
