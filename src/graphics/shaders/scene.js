@@ -667,14 +667,48 @@ void main() {
       float tempK = mix(900.0, 2320.0, heat);
       color += blackbodyColor(tempK) * pow(heat, 1.40) * (6.4 + uStoke * 3.8);
     } else if (meta < -0.008) {
-      // Live frothy lacy shoreline surf swash washing over wet beach edge (~3% of screen!)
+      // Live scalloped shoreline swash + mirror-wet draining water film reflecting sky & campfire!
       vec3 p = ro + rd * sceneDepth;
-      float shoreCurve = 5.38 + sin(p.x * 0.30 + 0.5) * 0.34 + (noise2D(vec2(p.x * 0.45, 1.3)) - 0.5) * 0.42
-        + sin(uTime * 0.78 + sin(p.x * 0.26) * 1.3) * 0.22;
+      float swashPhase = uTime * 0.78 + sin(p.x * 0.26) * 1.3;
+      float swashRunup = sin(swashPhase);
+      // Asymmetric memory envelope: slow draining film stays mirror-wet long after wave retreats!
+      float drainFilm = saturate(0.55 + 0.45 * sin(swashPhase - 0.85));
+      float shoreCurve = 5.36
+        + sin(p.x * 0.30 + 0.5) * 0.34
+        + sin(p.x * 0.78 - 1.1) * 0.16
+        + (noise2D(vec2(p.x * 0.45, 1.3)) - 0.5) * 0.44
+        + swashRunup * 0.24;
+
+      // Mirror-wet swash film clearcoat (IOR 1.33 Fresnel) reflecting twilight sky + flickering firelight!
+      float filmBand = smoothstep(shoreCurve - 1.35 - drainFilm * 0.45, shoreCurve - 0.05, p.z);
+      float filmWetness = saturate(-meta * filmBand * (0.55 + 0.45 * drainFilm));
+      if (filmWetness > 0.01) {
+        vec2 rippleSlope = vec2(
+          noise2D(p.xz * 7.5 + vec2(0.0, uTime * 0.35)) - 0.5,
+          noise2D(p.xz * 11.0 + vec2(4.2, -uTime * 0.28)) - 0.5
+        ) * 0.042;
+        vec3 wetN = normalize(vec3(rippleSlope.x, 1.0, rippleSlope.y));
+        vec3 reflDir = reflect(rd, wetN);
+        reflDir.y = max(reflDir.y, 0.01);
+        float wetFres = (0.025 + 0.975 * pow(1.0 - max(dot(wetN, -rd), 0.0), 4.6)) * filmWetness;
+        vec3 wetSkyRefl = evaluateSky(normalize(reflDir), uTime);
+        color = mix(color, wetSkyRefl * 0.72, wetFres * 0.56);
+
+        // Anisotropic vertically-stretched live campfire reflection shimmering across wet beach sand
+        vec3 toFireW = fireMainPos - p;
+        float dFireW = length(toFireW);
+        vec3 lFireW = toFireW / max(dFireW, 0.001);
+        vec3 hFireW = normalize(lFireW - rd);
+        vec3 wetAnisoN = normalize(vec3(wetN.x * 2.6, wetN.y, wetN.z * 0.42));
+        float wetFireSpec = pow(max(dot(wetAnisoN, hFireW), 0.0), 42.0) * 0.65
+          + pow(max(dot(wetAnisoN, hFireW), 0.0), 14.0) * 0.42;
+        float wetFireAtten = 1.0 / (1.0 + dFireW * dFireW * 0.042);
+        color += fireMainCol * wetFireSpec * wetFireAtten * filmWetness * 0.56;
+      }
 
       float webFoam = foamWebNoise(vec2(p.x * 2.4, p.z * 2.8 + uTime * 0.25));
       float swashLace = fbm2D(vec2(p.x * 1.35, p.z * 1.9 + uTime * 0.24));
-      float foamEdge = shoreCurve + (swashLace - 0.5) * 0.72;
+      float foamEdge = shoreCurve + (swashLace - 0.5) * 0.78;
       float lipFoam = exp(-pow((p.z - foamEdge) / 0.46, 2.0))
         * smoothstep(0.24, 0.78, swashLace * 0.60 + webFoam * 0.55);
       vec3 foamTint = mix(vec3(0.24, 0.34, 0.54), vec3(0.60, 0.66, 0.78), smoothstep(-2.4, 3.0, p.x)) * uSkyExposure;

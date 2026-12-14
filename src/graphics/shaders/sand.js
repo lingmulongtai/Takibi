@@ -194,11 +194,13 @@ void evaluateSandAlbedo(vec2 xz, float distToCam, float wetness, out vec3 albedo
   float wrackBand = smoothstep(2.9, 4.1, xz.y) * smoothFalloff(5.3, 4.5, xz.y);
   float wrackStone = smoothFalloff(0.18, 0.06, dWrackStone) * step(0.84, hash12(wrackCell + 5.1)) * wrackBand;
 
-  // Dark coastal damp sand & seaweed/pebble wrack zone framing the shoreline
-  float shoreWave = sin(xz.x * 0.30 + 0.5) * 0.34 + (noise2D(vec2(xz.x * 0.55, 1.3)) - 0.5) * 0.36;
-  float highTideDark = smoothstep(3.25 + shoreWave, 4.95 + shoreWave, xz.y);
-  float wrackNoise = smoothstep(0.30, 0.76, fbm2D(xz * 3.8 + vec2(9.1, 2.4)));
-  drySand = mix(drySand, vec3(0.024, 0.030, 0.046), highTideDark * (0.56 + 0.36 * wrackNoise));
+  // Organic scalloped dark coastal damp sand & wrack zone (breaks up straight-band edge!)
+  float shoreWave = sin(xz.x * 0.30 + 0.5) * 0.34
+    + sin(xz.x * 0.78 - 1.1) * 0.18
+    + (noise2D(vec2(xz.x * 0.55, 1.3)) - 0.5) * 0.46;
+  float highTideDark = smoothstep(3.15 + shoreWave, 4.95 + shoreWave, xz.y);
+  float wrackNoise = smoothstep(0.28, 0.78, fbm2D(xz * 3.6 + vec2(9.1, 2.4)));
+  drySand = mix(drySand, vec3(0.022, 0.028, 0.044), highTideDark * (0.54 + 0.38 * wrackNoise));
 
   drySand = mix(drySand, vec3(0.56, 0.55, 0.53), shellDot * 0.52 * microVis);
   drySand = mix(drySand, vec3(0.036, 0.038, 0.046), pebbleDot * 0.48 * microVis);
