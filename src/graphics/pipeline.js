@@ -13,6 +13,7 @@ import {
 import { FULLSCREEN_VERTEX_SHADER } from './shaders/common.js';
 import { BAKE_STATIC_FRAGMENT_SHADER, SCENE_FRAGMENT_SHADER } from './shaders/scene.js';
 import {
+  DOF_FRAGMENT_SHADER,
   BRIGHT_PASS_FRAGMENT_SHADER,
   BLOOM_DOWNSAMPLE_FRAGMENT_SHADER,
   BLOOM_UPSAMPLE_FRAGMENT_SHADER,
@@ -59,6 +60,7 @@ export class TakibiPipeline {
     this.programs = {
       bake: createProgram(gl, FULLSCREEN_VERTEX_SHADER, BAKE_STATIC_FRAGMENT_SHADER, 'bake'),
       scene: createProgram(gl, FULLSCREEN_VERTEX_SHADER, SCENE_FRAGMENT_SHADER, 'scene'),
+      dof: createProgram(gl, FULLSCREEN_VERTEX_SHADER, DOF_FRAGMENT_SHADER, 'dof'),
       bright: createProgram(gl, FULLSCREEN_VERTEX_SHADER, BRIGHT_PASS_FRAGMENT_SHADER, 'bright'),
       downsample: createProgram(
         gl,
@@ -93,6 +95,7 @@ export class TakibiPipeline {
       gBuffer: null,
       scene: null,
       sparks: null,
+      dof: null,
       bloomDown: [],
       bloomUp: [],
     };
@@ -171,9 +174,11 @@ export class TakibiPipeline {
     if (this.targets.gBuffer) this.targets.gBuffer.destroy();
     if (this.targets.scene) this.targets.scene.destroy();
     if (this.targets.sparks) this.targets.sparks.destroy();
+    if (this.targets.dof) this.targets.dof.destroy();
     for (const rt of this.targets.bloomDown) rt.destroy();
     for (const rt of this.targets.bloomUp) rt.destroy();
     this.targets.gBuffer = null;
+    this.targets.dof = null;
     this.targets.bloomDown = [];
     this.targets.bloomUp = [];
   }
@@ -187,6 +192,7 @@ export class TakibiPipeline {
     this.targets.gBuffer = createMRTRenderTarget(gl, width, height, 2, { hdr, filter: gl.NEAREST });
     this.targets.scene = createRenderTarget(gl, width, height, { hdr });
     this.targets.sparks = createRenderTarget(gl, width, height, { hdr });
+    this.targets.dof = createRenderTarget(gl, width, height, { hdr });
     this.gBufferDirty = true;
 
     const levels = this.quality.bloomPasses;
@@ -345,6 +351,25 @@ export class TakibiPipeline {
     const cam = this._computeCamera(cameraOffset);
     this.sparks.render(cam, this.targets.scene.texture, rw, rh, this.mood.fireGain);
 
+    // --- PASS 2.5: Bilateral Optical Depth-of-Field (DoF) Pass (merges scene + sparks HDR) ---
+    const dofProg = this.programs.dof;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.dof.framebuffer);
+    gl.viewport(0, 0, rw, rh);
+    gl.useProgram(dofProg.program);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.scene.texture);
+    gl.uniform1i(dofProg.uniform('uSceneTex'), 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.sparks.texture);
+    gl.uniform1i(dofProg.uniform('uSparksTex'), 1);
+
+    gl.uniform2f(dofProg.uniform('uResolution'), rw, rh);
+    gl.uniform2f(dofProg.uniform('uTexelSize'), 1 / rw, 1 / rh);
+    gl.uniform1i(dofProg.uniform('uDofTaps'), this.quality.dofTaps ?? 8);
+    this._drawFullscreen();
+
     // --- PASS 3: Soft-Knee HDR Bright Pass (into bloomDown[0]) ---
     const b0 = this.targets.bloomDown[0];
     const brightProg = this.programs.bright;
@@ -353,12 +378,8 @@ export class TakibiPipeline {
     gl.useProgram(brightProg.program);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.targets.scene.texture);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.dof.texture);
     gl.uniform1i(brightProg.uniform('uSceneTex'), 0);
-
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.targets.sparks.texture);
-    gl.uniform1i(brightProg.uniform('uSparksTex'), 1);
 
     gl.uniform2f(brightProg.uniform('uTexelSize'), 1 / rw, 1 / rh);
     this._drawFullscreen();
@@ -418,22 +439,18 @@ export class TakibiPipeline {
     gl.useProgram(compProg.program);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.targets.scene.texture);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.dof.texture);
     gl.uniform1i(compProg.uniform('uSceneTex'), 0);
 
     gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.targets.sparks.texture);
-    gl.uniform1i(compProg.uniform('uSparksTex'), 1);
-
-    gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.targets.bloomUp[0].texture);
-    gl.uniform1i(compProg.uniform('uBloomTex'), 2);
+    gl.uniform1i(compProg.uniform('uBloomTex'), 1);
 
     // Mid-pyramid level serves as lush warm red-orange halation around the fire & dark sticks
     const halIdx = Math.min(2, this.targets.bloomUp.length - 1);
-    gl.activeTexture(gl.TEXTURE3);
+    gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.targets.bloomUp[halIdx].texture);
-    gl.uniform1i(compProg.uniform('uHalationTex'), 3);
+    gl.uniform1i(compProg.uniform('uHalationTex'), 2);
 
     gl.uniform2f(compProg.uniform('uResolution'), this.displayWidth, this.displayHeight);
     gl.uniform2f(compProg.uniform('uSceneTexel'), 1 / rw, 1 / rh);

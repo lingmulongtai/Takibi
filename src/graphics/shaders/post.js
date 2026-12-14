@@ -1,11 +1,93 @@
 /**
  * HDR Photographic Post-Processing Shaders:
- * 1. Soft-knee bright pass with Karis firefly suppression
- * 2. 13-tap energy-conserving Jimenez downsample bloom pyramid
- * 3. 9-tap progressive tent upsample with warm photographic halation
- * 4. Final composite with Troy Sobotka's AgX Tone Mapping, subtle lens dispersion,
- *    natural twilight vignette, and organic high-ISO film grain.
+ * 1. Bilateral Depth-of-Field (DoF) Vogel-disk optical pass merging scene + sparks HDR buffers
+ * 2. Soft-knee bright pass with Karis firefly suppression
+ * 3. 13-tap energy-conserving Jimenez downsample bloom pyramid
+ * 4. 9-tap progressive tent upsample with warm photographic halation
+ * 5. Final composite with Troy Sobotka's AgX Tone Mapping, ciliary lens glare, dispersion,
+ *    natural optical vignette, and luminance-masked 35mm film grain.
  */
+
+export const DOF_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uSceneTex;
+uniform sampler2D uSparksTex;
+uniform vec2 uResolution;
+uniform vec2 uTexelSize;
+uniform int uDofTaps;
+
+const float FOCUS_DIST = 2.08;
+const float GOLDEN_ANGLE = 2.39996323;
+
+float computeCoC(float d) {
+  if (d < 1.58) {
+    float nearT = clamp((1.58 - d) / 0.68, 0.0, 1.0);
+    return nearT * nearT * 4.0;
+  }
+  if (d > 3.10) {
+    float farT = clamp((d - 3.10) / 28.0, 0.0, 1.0);
+    return smoothstep(0.0, 1.0, farT) * 2.35;
+  }
+  return 0.0;
+}
+
+vec3 sampleHdr(vec2 uv, out float depth) {
+  vec4 s = textureLod(uSceneTex, uv, 0.0);
+  vec3 sp = textureLod(uSparksTex, uv, 0.0).rgb;
+  depth = s.a;
+  return s.rgb + sp;
+}
+
+void main() {
+  float centerDepth;
+  vec3 centerCol = sampleHdr(vUv, centerDepth);
+
+  if (uDofTaps <= 0) {
+    fragColor = vec4(centerCol, 1.0);
+    return;
+  }
+
+  float resScale = clamp(uResolution.y / 1080.0, 0.65, 1.6);
+  float centerCoC = computeCoC(centerDepth) * resScale;
+
+  // Fast path: keeps ~65% of screen (entire campfire, wood grain, cobbles & central sand) 100% razor-sharp at 1 tap!
+  if (centerCoC < 0.55) {
+    fragColor = vec4(centerCol, 1.0);
+    return;
+  }
+
+  vec3 accum = centerCol;
+  float weightSum = 1.0;
+
+  for (int i = 0; i < 12; i++) {
+    if (i >= uDofTaps) break;
+    float fi = float(i) + 0.5;
+    float rNorm = sqrt(fi / float(uDofTaps));
+    float theta = fi * GOLDEN_ANGLE;
+    vec2 offset = vec2(cos(theta), sin(theta)) * (rNorm * centerCoC) * uTexelSize;
+    vec2 uv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
+
+    float sDepth;
+    vec3 sCol = sampleHdr(uv, sDepth);
+    float sCoC = computeCoC(sDepth) * resScale;
+
+    // Bilateral depth & CoC weighting prevents sharp focal objects (fire/charred wood) from bleeding onto far sky!
+    float isBackground = step(centerDepth - 0.15, sDepth);
+    float cocOverlap = smoothstep(0.25, 1.20, sCoC);
+    float depthProximity = exp(-abs(sDepth - centerDepth) * 0.25);
+    float w = mix(max(cocOverlap, depthProximity * 0.45), max(cocOverlap, 0.72), isBackground);
+
+    accum += sCol * w;
+    weightSum += w;
+  }
+
+  fragColor = vec4(accum / weightSum, 1.0);
+}
+`;
 
 export const BRIGHT_PASS_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
@@ -14,24 +96,19 @@ in vec2 vUv;
 out vec4 fragColor;
 
 uniform sampler2D uSceneTex;
-uniform sampler2D uSparksTex;
 uniform vec2 uTexelSize;
 
 float luminance(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-vec3 sampleCombined(vec2 uv) {
-  return texture(uSceneTex, uv).rgb + texture(uSparksTex, uv).rgb;
-}
-
 void main() {
   // Karis-weighted 4-tap box filter suppresses sub-pixel bloom flickering
   vec2 o = uTexelSize * 0.5;
-  vec3 c0 = sampleCombined(vUv + vec2(-o.x, -o.y));
-  vec3 c1 = sampleCombined(vUv + vec2( o.x, -o.y));
-  vec3 c2 = sampleCombined(vUv + vec2(-o.x,  o.y));
-  vec3 c3 = sampleCombined(vUv + vec2( o.x,  o.y));
+  vec3 c0 = texture(uSceneTex, vUv + vec2(-o.x, -o.y)).rgb;
+  vec3 c1 = texture(uSceneTex, vUv + vec2( o.x, -o.y)).rgb;
+  vec3 c2 = texture(uSceneTex, vUv + vec2(-o.x,  o.y)).rgb;
+  vec3 c3 = texture(uSceneTex, vUv + vec2( o.x,  o.y)).rgb;
 
   float w0 = 1.0 / (1.0 + luminance(c0));
   float w1 = 1.0 / (1.0 + luminance(c1));
@@ -133,7 +210,6 @@ in vec2 vUv;
 out vec4 fragColor;
 
 uniform sampler2D uSceneTex;
-uniform sampler2D uSparksTex;
 uniform sampler2D uBloomTex;
 uniform sampler2D uHalationTex;
 uniform vec2 uResolution;
@@ -142,7 +218,6 @@ uniform float uSharpen;
 uniform float uTime;
 
 // Troy Sobotka's AgX Tone Mapping (Blender 4.0+ standard) — ideal for high-intensity fire!
-// Naturally rolls bright flames to creamy incandescent white while preserving rich amber-orange halos.
 vec3 agxDefaultContrastApprox(vec3 x) {
   vec3 x2 = x * x;
   vec3 x4 = x2 * x2;
@@ -177,7 +252,6 @@ vec3 agxTonemap(vec3 val) {
   val = agxDefaultContrastApprox(val);
   val = agxOutset * val;
 
-  // Subtle AgX punchy look for photographic twilight contrast & rich fire chroma
   vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
   float luma = dot(val, lumaWeights);
   val = pow(max(val, vec3(0.0)), vec3(1.06));
@@ -195,9 +269,8 @@ void main() {
   vec2 centered = vUv - 0.5;
   float r2 = dot(centered, centered);
 
-  // Subtle corner lens dispersion (barely visible, adds DSLR optical authenticity)
-  vec2 caOffset = centered * r2 * 0.0042;
-  // Lightweight 5-tap Contrast Adaptive Sharpening (CAS-inspired) recovers Retina crispness when upscaling!
+  // Subtle corner optical dispersion (DSLR prime glass edge character)
+  vec2 caOffset = centered * r2 * 0.0040;
   vec3 sceneCol;
   if (uSharpen > 0.001) {
     vec3 c = texture(uSceneTex, vUv).rgb;
@@ -206,7 +279,6 @@ void main() {
     vec3 e = texture(uSceneTex, vUv + vec2(uSceneTexel.x, 0.0)).rgb;
     vec3 w = texture(uSceneTex, vUv - vec2(uSceneTexel.x, 0.0)).rgb;
 
-    // Preserve subtle edge chromatic dispersion
     sceneCol.r = texture(uSceneTex, vUv + caOffset).r;
     sceneCol.g = c.g;
     sceneCol.b = texture(uSceneTex, vUv - caOffset).b;
@@ -214,7 +286,6 @@ void main() {
     vec3 mn = min(c, min(min(n, s), min(e, w)));
     vec3 mx = max(c, max(max(n, s), max(e, w)));
     vec3 avg = (n + s + e + w) * 0.25;
-    // Clamp sharpening cleanly to local contrast so HDR fire edges never ring!
     vec3 detail = (c - avg) * uSharpen;
     sceneCol = clamp(sceneCol + detail, mn * 0.92, mx * 1.08);
   } else {
@@ -223,35 +294,37 @@ void main() {
     sceneCol.b = texture(uSceneTex, vUv - caOffset).b;
   }
 
-  vec3 sparksCol = texture(uSparksTex, vUv).rgb;
   vec3 bloomCol = texture(uBloomTex, vUv).rgb;
   vec3 halationCol = texture(uHalationTex, vUv).rgb;
+  // Subtle horizontal ciliary lens flare streak from incandescent fire core
+  vec3 streakL = texture(uHalationTex, clamp(vUv - vec2(0.018, 0.0), vec2(0.0), vec2(1.0))).rgb;
+  vec3 streakR = texture(uHalationTex, clamp(vUv + vec2(0.018, 0.0), vec2(0.0), vec2(1.0))).rgb;
+  vec3 lensGlare = (streakL + streakR) * vec3(1.0, 0.62, 0.30) * 0.022;
 
-  // Combine linear HDR radiance + tight photographic bloom + subtle warm amber film halation
-  vec3 hdr = sceneCol + sparksCol;
-  hdr += bloomCol * 0.095;
-  hdr += halationCol * vec3(1.0, 0.25, 0.03) * 0.082;
+  vec3 hdr = sceneCol;
+  hdr += bloomCol * 0.092;
+  hdr += halationCol * vec3(1.0, 0.25, 0.03) * 0.080;
+  hdr += lensGlare;
 
-  // Photographic exposure calibrated for rich dusk twilight + blazing HDR campfire
   hdr *= 1.18;
-
-  // Apply AgX tone mapping (outputs display-referred sRGB-encoded values directly!)
   vec3 col = agxTonemap(hdr);
 
-  // Preserve deep cool dusk blue-indigo shadows & rich warm orange fire saturation
+  // Preserve deep cool twilight shadows & warm orange fire contrast
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  float shadowMask = smoothstep(0.42, 0.02, luma);
+  float shadowMask = 1.0 - smoothstep(0.02, 0.42, luma);
   col += vec3(-0.006, 0.000, 0.016) * shadowMask;
 
-  // Gentle natural wide-angle lens vignette
-  float vig = 1.0 - smoothstep(0.22, 1.08, r2 * 1.48) * 0.34;
+  // Natural physical cos^4-inspired wide-angle lens vignette
+  float cosAngle = 1.0 / sqrt(1.0 + r2 * 0.72);
+  float vig = mix(1.0, pow(cosAngle, 3.6), 0.78);
   col *= vig;
 
-  // Fine high-ISO photographic sensor grain (prevents smooth dusk sky banding)
+  // Luminance-masked fine 35mm sensor grain (clean highlights, organic shadows/sky)
   vec2 px = vUv * uResolution;
   float g1 = hashGrain(px + fract(uTime * 17.3) * 100.0);
   float g2 = hashGrain(px * 1.01 + fract(uTime * 29.1) * 100.0);
-  float grain = (g1 + g2 - 1.0) * 0.014;
+  float grainWeight = mix(0.014, 0.003, smoothstep(0.18, 0.78, luma));
+  float grain = (g1 + g2 - 1.0) * grainWeight;
   col = clamp(col + grain, 0.0, 1.0);
 
   fragColor = vec4(col, 1.0);
