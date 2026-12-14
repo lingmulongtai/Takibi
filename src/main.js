@@ -24,6 +24,17 @@ function evaluateFireFlicker(time) {
   return 1.0 + slow + mid + fast;
 }
 
+/**
+ * Shared coastal wind gust envelope coupling fluid flame sway,
+ * wind-fanned charcoal embers, and coastal breeze acoustics.
+ */
+function evaluateWindGust(time) {
+  const g1 = Math.sin(time * 0.27) * 0.38;
+  const g2 = Math.sin(time * 0.61 + 1.4) * 0.28;
+  const g3 = Math.sin(time * 1.31 + 2.9) * 0.14;
+  return Math.max(0.0, Math.min(1.0, 0.42 + g1 + g2 + g3));
+}
+
 function bootstrap() {
   const canvas = document.getElementById('takibi-canvas');
   if (!canvas) return;
@@ -154,6 +165,7 @@ function bootstrap() {
     if (stokeEnergy < 0.001) stokeEnergy = 0;
 
     const fireFlicker = evaluateFireFlicker(elapsed);
+    const windGust = evaluateWindGust(elapsed);
     const cameraOffset = interaction.update(dt);
 
     pipeline.render({
@@ -162,6 +174,7 @@ function bootstrap() {
       cameraOffset,
       stoke: stokeEnergy,
       fireFlicker,
+      windGust,
     });
 
     // Update audio combustion coupling at ~20Hz to keep Web Audio automation lightweight

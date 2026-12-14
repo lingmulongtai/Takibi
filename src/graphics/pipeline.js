@@ -273,7 +273,7 @@ export class TakibiPipeline {
     gl.bindVertexArray(null);
   }
 
-  render({ time, dt, cameraOffset, stoke, fireFlicker }) {
+  render({ time, dt, cameraOffset, stoke, fireFlicker, windGust = 0.35 }) {
     const gl = this.gl;
     const rw = this.renderWidth;
     const rh = this.renderHeight;
@@ -327,6 +327,7 @@ export class TakibiPipeline {
     gl.uniform2f(sceneProg.uniform('uCameraOffset'), cameraOffset.x, cameraOffset.y);
     gl.uniform1f(sceneProg.uniform('uFireFlicker'), fireFlicker);
     gl.uniform1f(sceneProg.uniform('uStoke'), stoke);
+    gl.uniform1f(sceneProg.uniform('uWindGust'), windGust);
     gl.uniform1f(sceneProg.uniform('uSkyExposure'), this.mood.skyExposure);
     gl.uniform1f(sceneProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
     gl.uniform1f(sceneProg.uniform('uAmbientBoost'), this.mood.ambientBoost);

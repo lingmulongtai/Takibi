@@ -445,44 +445,94 @@ void main() {
     return;
   }
 
-  // --- WOOD PLANKS, GNARLED BRANCHES & CHARCOAL BED ---
+  // --- WOOD PLANKS, GNARLED BRANCHES, ASH/CHARCOAL BED & HEARTH COBBLES ---
   vec3 n = calcWoodNormal(p);
   float radialFromCore = length((p - vec3(0.0, 0.24, -0.01)) * vec3(1.0, 0.72, 1.0));
 
+  if (hitMat == MAT_STONE) {
+    float stoneNoise = fbm3DFast(p * 42.0);
+    float fineSpeck = noise3D(p * 145.0);
+    // Dark weathered coastal basalt/andesite stone tone (grounding hearth without white-pebble pop)
+    vec3 stoneAlbedo = mix(
+      vec3(0.016, 0.017, 0.020),
+      vec3(0.044, 0.043, 0.044),
+      stoneNoise * 0.65 + fineSpeck * 0.35
+    );
+    vec3 toCoreS = normalize(fireMainPos - p);
+    float faceFireS = saturate(dot(n, toCoreS));
+    float sootSide = smoothFalloff(0.46, 0.22, length(p.xz)) * smoothstep(0.05, 0.65, faceFireS);
+    stoneAlbedo = mix(stoneAlbedo, vec3(0.008, 0.007, 0.008), sootSide * 0.78);
+
+    float skyHemS = saturate(n.y * 0.5 + 0.5);
+    vec3 stoneAmb = stoneAlbedo * skyAmbAvg * (0.28 + 0.62 * skyHemS);
+    float dFireS = length(fireMainPos - p);
+    float attenS = 1.0 / (0.18 + dFireS * dFireS * 2.2);
+    float ndlS = max(dot(n, toCoreS), 0.0);
+    vec3 stoneFire = stoneAlbedo * (fireMainCol * 0.30) * ndlS * attenS * 2.4;
+    vec3 hStone = normalize(toCoreS + v);
+    float stoneSpec = pow(max(dot(n, hStone), 0.0), 32.0) * (0.25 + 0.35 * fineSpeck);
+    stoneFire += fireMainCol * stoneSpec * attenS * 0.08;
+
+    outBase = vec4(max(stoneAmb, vec3(0.0)), tHit);
+    outFire = vec4(max(stoneFire, vec3(0.0)), 0.0);
+    return;
+  }
+
   if (hitMat == MAT_CHARCOAL) {
-    float crack = fbm3DFast(p * 24.0);
-    float emberHeat = saturate(smoothstep(0.24, 0.72, crack) * exp(-radialFromCore * 1.85) * 1.15);
-    vec3 ashBase = vec3(0.008, 0.007, 0.008) * skyAmbAvg;
-    outBase = vec4(ashBase, tHit);
-    // Positive alpha encodes live pulsing coal heat (pulsed dynamically every frame!)
-    outFire = vec4(0.0, 0.0, 0.0, max(0.02, emberHeat));
+    float crack = fbm3DFast(p * 26.0 + vec3(0.0, 0.0, 1.3));
+    vec2 cellC = charCellPattern(p * 0.95);
+    float fissure = smoothFalloff(0.14, 0.015, cellC.x) * smoothstep(0.32, 0.72, crack);
+    float emberHeat = saturate(
+      (smoothstep(0.28, 0.74, crack) * 0.85 + fissure * 0.32) * exp(-radialFromCore * 1.65) * 1.15
+    );
+    // Chalky pale warm-grey wood ash crust on upper settled coals & outer perimeter
+    float ashDust = smoothstep(0.36, 0.72, fbm3DFast(p * 19.0 + vec3(5.2, 1.1, 3.4))) * (0.45 + 0.55 * saturate(n.y));
+    vec3 coalBase = mix(vec3(0.008, 0.007, 0.008), vec3(0.23, 0.215, 0.20), ashDust * (1.0 - emberHeat * 0.68) * 0.85);
+    vec3 ashAmb = coalBase * skyAmbAvg * (0.35 + 0.65 * saturate(n.y));
+    vec3 ashFire = coalBase * fireMainCol * 0.22 * max(dot(n, normalize(fireMainPos - p)), 0.0);
+    outBase = vec4(max(ashAmb, vec3(0.0)), tHit);
+    // Positive alpha encodes live wind-fanned coal & fissure heat!
+    outFire = vec4(max(ashFire, vec3(0.0)), max(0.02, emberHeat));
     return;
   }
 
   float grainNoise = fbm3DFast(vec3(p.x * 32.0, p.y * 5.5, p.z * 32.0));
   float fineGrain = noise3D(vec3(p.x * 84.0, p.y * 14.0, p.z * 84.0));
   float grainStripes = 0.5 + 0.5 * sin(p.x * 165.0 + grainNoise * 7.5);
+  // Weathered bleached driftwood outer tone -> warm raw split heartwood
   vec3 driftwoodAlbedo = mix(
-    vec3(0.028, 0.022, 0.020),
-    vec3(0.118, 0.090, 0.068),
-    grainNoise * 0.56 + fineGrain * 0.24 + grainStripes * 0.20
+    vec3(0.034, 0.027, 0.024),
+    vec3(0.132, 0.104, 0.082),
+    grainNoise * 0.54 + fineGrain * 0.26 + grainStripes * 0.20
   );
 
   vec3 toCore = normalize(fireMainPos - p);
   float facingFire = saturate(dot(n, toCore));
-  float upperZone = smoothstep(0.28, 0.52, p.y) * smoothstep(0.38, 0.06, length(p.xz));
+  float upperZone = smoothstep(0.28, 0.52, p.y) * smoothFalloff(0.38, 0.06, length(p.xz));
+  float toastHeat = saturate(
+    smoothFalloff(0.54, 0.20, radialFromCore) * (0.30 + 0.70 * facingFire) + upperZone * 0.75
+  );
   float charMask = saturate(
-    smoothstep(0.42, 0.12, radialFromCore) * (0.25 + 0.85 * facingFire)
-    + upperZone * 0.96
+    smoothFalloff(0.39, 0.12, radialFromCore) * (0.28 + 0.82 * facingFire) + upperZone * 0.96
   );
 
-  vec3 albedo = mix(driftwoodAlbedo, vec3(0.006, 0.0055, 0.006), charMask * 0.94);
+  // Alligator-char cellular scale relief + powdery pale wood-ash crust near lower & burned zones
+  vec2 charCell = (charMask > 0.12) ? charCellPattern(p) : vec2(1.0, 0.0);
+  float charScaleFace = smoothstep(0.04, 0.22, charCell.x);
+  float charFissure = smoothFalloff(0.13, 0.015, charCell.x);
+  float ashCrust = charMask * smoothFalloff(0.26, 0.02, p.y) * smoothstep(0.45, 0.80, noise3D(p * 34.0)) * 0.42;
 
-  // Static dusk ambient on outer driftwood faces
+  // 4-phase wood combustion palette: Driftwood -> Heat-toasted Umber -> Velvet Black Char -> Pale Ash Crust
+  vec3 toastedWood = mix(driftwoodAlbedo, vec3(0.024, 0.014, 0.010), toastHeat * 0.78);
+  vec3 charBase = mix(vec3(0.004, 0.0038, 0.0042), vec3(0.011, 0.010, 0.011), charScaleFace * 0.65);
+  vec3 albedo = mix(toastedWood, charBase, charMask * 0.96);
+  albedo = mix(albedo, vec3(0.21, 0.195, 0.185), ashCrust);
+
+  // Static dusk ambient on outer driftwood faces + crisp wood-fiber sheen
   float skyFacing = saturate(n.y * 0.5 + 0.5);
   float rightSkyCatch = saturate(dot(n, normalize(vec3(0.48, 0.52, -0.70))));
-  vec3 woodAmb = albedo * skyAmbAvg * (0.24 + 0.58 * skyFacing);
-  woodAmb += albedo * skyAmbAvg * rightSkyCatch * 0.72 * (1.0 - charMask * 0.85);
+  vec3 woodAmb = albedo * skyAmbAvg * (0.26 + 0.58 * skyFacing);
+  woodAmb += albedo * skyAmbAvg * rightSkyCatch * 0.74 * (1.0 - charMask * 0.85);
 
   // Dynamic fire illumination + ground bounce + sculpted 3D flame-wrap rim (scales with live flicker!)
   vec3 woodFireColor = fireMainCol * 0.36;
@@ -493,37 +543,39 @@ void main() {
   float fireAtten = 1.0 / (0.10 + dFire * dFire * 1.9);
   vec3 woodFire = albedo * woodFireColor * ndl * fireAtten * 4.4;
 
+  // Subtle anisotropic glossy catch on charred scale crests & split wood fibers facing fire
+  float ndv = max(dot(n, v), 0.0);
+  vec3 hWood = normalize(lDir + v);
+  float charGlint = pow(max(dot(n, hWood), 0.0), 36.0) * (charScaleFace * charMask * 0.16 + (1.0 - charMask) * 0.08);
+  woodFire += fireMainCol * charGlint * fireAtten * 0.35;
+
   // Inner V-gap plank bevels & throat faces glow warm blazing amber from the recessed 3D heart
-  float innerThroat = smoothstep(0.24, 0.06, length(p.xz)) * smoothstep(0.38, 0.02, p.y) * saturate(facingFire * 1.2 + 0.15);
+  float innerThroat = smoothFalloff(0.24, 0.06, length(p.xz)) * smoothFalloff(0.38, 0.02, p.y) * saturate(facingFire * 1.2 + 0.15);
   woodFire += mix(driftwoodAlbedo, vec3(0.18, 0.08, 0.03), 0.55) * vec3(1.0, 0.34, 0.04) * innerThroat * (2.6 * uFireGain);
 
-  float groundBounce = saturate(-n.y * 0.65 + 0.40) * smoothstep(0.36, -0.03, p.y) * smoothstep(0.68, 0.14, length(p.xz));
+  float groundBounce = saturate(-n.y * 0.65 + 0.40) * smoothFalloff(0.36, -0.03, p.y) * smoothFalloff(0.68, 0.14, length(p.xz));
   woodFire += driftwoodAlbedo * vec3(1.0, 0.36, 0.07) * groundBounce * 0.62;
 
   // Crisp 3D cylindrical molten-gold Fresnel wrap around charred sticks immersed INSIDE the 3D fire!
-  // Tight grazing exponent (4.4) keeps camera-facing bark pitch-black charcoal while lighting ONLY the
-  // razor-sharp flame-kissed silhouette edges — dramatic 3D contrast matching the reference photo!
-  float ndv = max(dot(n, v), 0.0);
   float fres = pow(1.0 - ndv, 3.8);
   float tightRim = pow(1.0 - ndv, 4.6);
-  float stickInFire = smoothstep(0.28, 0.44, p.y) * smoothstep(0.80, 0.40, p.y) * smoothstep(0.24, 0.05, length(p.xz));
-  float rimProximity = smoothstep(0.46, 0.12, radialFromCore) * smoothstep(0.12, 0.56, facingFire + upperZone * 0.55);
+  float stickInFire = smoothstep(0.28, 0.44, p.y) * smoothFalloff(0.80, 0.40, p.y) * smoothFalloff(0.24, 0.05, length(p.xz));
+  float rimProximity = smoothFalloff(0.46, 0.12, radialFromCore) * smoothstep(0.12, 0.56, facingFire + upperZone * 0.55);
   woodFire += vec3(1.0, 0.38, 0.04) * fres * saturate(rimProximity) * (0.92 * uFireGain);
   woodFire += vec3(1.0, 0.56, 0.09) * tightRim * stickInFire * (2.6 * uFireGain);
-  // Crisp underside fire bounce ONLY on downward-facing edges overhanging the core (keeps fronts dark!)
-  float undersideGlow = pow(saturate(-n.y), 1.7) * smoothstep(0.27, 0.46, p.y) * smoothstep(0.24, 0.05, length(p.xz));
+  float undersideGlow = pow(saturate(-n.y), 1.7) * smoothstep(0.27, 0.46, p.y) * smoothFalloff(0.24, 0.05, length(p.xz));
   woodFire += vec3(1.0, 0.42, 0.05) * undersideGlow * (1.55 * uFireGain);
 
-  // Inner charred wood ember cracks (stored in positive alpha for live pulsing!)
-  float crackPattern = fbm3DFast(p * 36.0);
-  float fineCrack = smoothstep(0.58, 0.85, crackPattern);
-  float rightBranchT = saturate((p.x - 0.14) / 0.42);
-  vec3 rightBranchPt = mix(vec3(0.14, 0.35, -0.06), vec3(0.54, 0.0, -0.13), rightBranchT);
-  float rightBranchBurn = smoothstep(0.072, 0.022, length(p - rightBranchPt)) * smoothstep(0.12, 0.70, n.y);
-  float innerFireExposure = smoothstep(0.42, 0.82, facingFire) * smoothstep(0.30, 0.08, radialFromCore);
+  // Inner alligator-char ember fissures (live wind-fanned glowing cracks!)
+  float crackPattern = fbm3DFast(p * 34.0);
+  float fineCrack = saturate(charFissure * 0.72 + smoothstep(0.62, 0.86, crackPattern) * 0.45);
+  float rightBranchT = saturate((p.x - 0.12) / 0.24);
+  vec3 rightBranchPt = mix(vec3(0.12, 0.32, -0.055), vec3(0.30, 0.17, -0.09), rightBranchT);
+  float rightBranchBurn = smoothFalloff(0.065, 0.020, length(p - rightBranchPt)) * smoothstep(0.15, 0.72, n.y);
+  float innerFireExposure = smoothstep(0.42, 0.82, facingFire) * smoothFalloff(0.30, 0.08, radialFromCore);
   float upperStickEdge = stickInFire * fres * 0.72;
-  float burnHeat = saturate(innerFireExposure + upperStickEdge + rightBranchBurn * 0.68);
-  float woodEmber = fineCrack * pow(burnHeat, 1.45) * 0.82;
+  float burnHeat = saturate(innerFireExposure + upperStickEdge + rightBranchBurn * 0.48);
+  float woodEmber = fineCrack * pow(burnHeat, 1.45) * 0.86;
 
   outBase = vec4(max(woodAmb, vec3(0.0)), tHit);
   outFire = vec4(max(woodFire, vec3(0.0)), woodEmber);
@@ -563,6 +615,7 @@ ${FIRE_GLSL}
 ${CAMERA_SHARED_GLSL}
 
 uniform float uAmbientBoost;
+uniform float uWindGust;
 
 void main() {
   vec2 fragCoord = vUv * uResolution;
@@ -605,11 +658,12 @@ void main() {
 
     float meta = gFire.a;
     if (meta > 0.002) {
-      // Live pulsing glowing charcoal bed & charred wood ember cracks!
-      float pulse = 0.78 + 0.22 * sin(uTime * 2.4 + ndc.x * 32.0 + ndc.y * 24.0);
-      float heat = saturate(meta * (1.0 + uStoke * 0.52) * pulse);
-      float tempK = mix(900.0, 2220.0, heat);
-      color += blackbodyColor(tempK) * pow(heat, 1.42) * (6.2 + uStoke * 3.8);
+      // Live wind-fanned glowing charcoal bed & alligator-char ember fissures!
+      float windWave = 0.82 + 0.36 * saturate(uWindGust) * (0.5 + 0.5 * sin(uTime * 3.1 - ndc.x * 11.0 + ndc.y * 5.0));
+      float pulse = 0.74 + 0.26 * sin(uTime * 2.4 + ndc.x * 32.0 + ndc.y * 24.0);
+      float heat = saturate(meta * (1.0 + uStoke * 0.55) * pulse * windWave);
+      float tempK = mix(900.0, 2320.0, heat);
+      color += blackbodyColor(tempK) * pow(heat, 1.40) * (6.4 + uStoke * 3.8);
     } else if (meta < -0.008) {
       // Live frothy lacy shoreline surf swash washing over wet beach edge (~3% of screen!)
       vec3 p = ro + rd * sceneDepth;

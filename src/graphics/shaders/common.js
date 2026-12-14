@@ -27,6 +27,7 @@ const float MAT_SAND = 1.0;
 const float MAT_WOOD = 2.0;
 const float MAT_CHARCOAL = 3.0;
 const float MAT_OCEAN = 4.0;
+const float MAT_STONE = 5.0;
 
 mat2 rot2(float a) {
   float c = cos(a);
