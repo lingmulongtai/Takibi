@@ -1,15 +1,14 @@
 /**
- * True 3D Volumetric Raymarched Campfire Shader Module coupled to the GPU Navier-Stokes Fluid Sim!
+ * True 3D Volumetric Raymarched Campfire & Backlit Smoke Shader coupled to the 240x208 Navier-Stokes Fluid Sim!
  *
- * Achieves genuine three-dimensional fire volume, depth parallax, and wood interleaving by:
- * 1. Dual-orthogonal fluid reconstruction: combines the primary (x, y) Navier-Stokes slice with a
- *    rotated cross-depth (z_rot, y) fluid slice + 3D rising helical turbulence so foreground tongues,
- *    the blazing interior core, and rear climbing spires evolve independently in 3D space!
- * 2. Dedicated 3D cylindrical branch flame hugging the exact curved spine of the right driftwood limb.
- * 3. Physical 3D depth shading: radial core-to-shell temperature stratification, 3D fluted ridge
- *    relief, and optical self-absorption so rich vermilion-orange foreground flame folds visibly layer
- *    over the recessed incandescent white-gold heart!
- * 4. Tight AABB slab intersection + early empty-cell culling keeps per-frame GPU cost ultra-low.
+ * Features:
+ * 1. Dual-orthogonal Navier-Stokes slice reconstruction + 3D rising turbulence & reaction-sheet shaping:
+ *    emission peaks along crisp folded diffusion-flame reaction sheets & detached flamelets rather than
+ *    a solid white blob, preserving 3D internal stick silhouettes and deep fiery transparency.
+ * 2. Subtle pyrolysis blue-violet hydrocarbon ignition fringe at the wood-gas base.
+ * 3. Tightly localized right-branch root flame (eliminates unnatural detached orange triangle along outer branch).
+ * 4. Volumetric dual-scattered wood smoke plume rising cleanly above y = 0.44..1.34 with warm fire
+ *    under-lighting (Henyey-Greenstein phase) + cool twilight sky & warm sunset horizon scattering.
  */
 
 export const FIRE_GLSL = /* glsl */ `
@@ -22,10 +21,9 @@ const vec2 FIRE_SIM_MIN = vec2(-0.62, -0.04);
 const vec2 FIRE_SIM_MAX = vec2(0.72, 1.08);
 const vec2 FIRE_SIM_INV = 1.0 / (FIRE_SIM_MAX - FIRE_SIM_MIN);
 
-const vec3 FIRE_BOX_MIN = vec3(-0.56, -0.02, -0.25);
-const vec3 FIRE_BOX_MAX = vec3(0.62, 0.96, 0.25);
+const vec3 FIRE_BOX_MIN = vec3(-0.50, -0.02, -0.25);
+const vec3 FIRE_BOX_MAX = vec3(0.54, 1.28, 0.25);
 
-// Fast slab ray-AABB intersection (eliminates ~78% of empty-air steps vs a bounding sphere!)
 vec2 intersectBox(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
   vec3 invD = 1.0 / (rd + vec3(1e-7));
   vec3 t0 = (bMin - ro) * invD;
@@ -37,154 +35,165 @@ vec2 intersectBox(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
   return vec2(tNear, tFar);
 }
 
-// Sample the true 3D volumetric fire field driven by dual-orthogonal Navier-Stokes slices,
-// 3D billowing turbulence, and 1-tap directional internal volumetric self-shading!
-// Returns vec4(temp01, flameDensity, smokeDensity, coreDepth01)
-vec4 sampleFireField(vec3 p, float time, float stoke) {
-  float hNorm = saturate((p.y - 0.02) / 0.84);
+// Returns vec4(temp01, flameDensity, smokeDensity, pyrolysisBlue01)
+// plus outCoreDepth in [0, 1]
+vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
+  outCoreDepth = 0.0;
+  float hNorm = saturate((p.y - 0.02) / 0.86);
 
-  // --- 1. FULL BILLOWING 3D TEEPEE FIRE VOLUME (wide asymmetric X breadth + sculpted Z depth!) ---
+  // --- 1. 3D TEEPEE FIRE & RISING SMOKE PLUME VOLUME ---
   vec2 spineXZ = vec2(
-    0.006 + sin(p.y * 4.0 - time * 1.8) * 0.015 * hNorm,
-    mix(0.010, 0.024, hNorm) + cos(p.y * 3.5 - time * 1.5) * 0.011 * hNorm
+    0.006 + sin(p.y * 3.8 - time * 1.8) * 0.016 * hNorm + max(p.y - 0.55, 0.0) * 0.14,
+    mix(0.010, 0.028, hNorm) + cos(p.y * 3.3 - time * 1.5) * 0.012 * hNorm
   );
   vec2 dXZ = p.xz - spineXZ;
-  // Full lively horizontal campfire breadth (0.225m -> 0.135m) with focused Z depth (1.35x tighter)
-  // so front split planks & hero front stick stay razor-crisp dark silhouettes while mid/rear sticks
-  // sit genuinely INSIDE the 3D fire volume with lively foreground tongues curling in front of them!
-  float cylRadius = mix(0.225, 0.132, smoothstep(0.10, 0.92, hNorm));
-  vec2 ellipXZ = vec2(dXZ.x, dXZ.y * 1.38);
+  // Full lively campfire cone in mid-height, expanding softly into billowing smoke above
+  float flameRadius = mix(0.252, 0.142, smoothstep(0.10, 0.90, hNorm));
+  float smokeExpand = smoothstep(0.66, 1.26, p.y) * 0.22;
+  float cylRadius = flameRadius + smokeExpand;
+  vec2 ellipXZ = vec2(dXZ.x, dXZ.y * 1.32);
   float rNorm = length(ellipXZ) / max(cylRadius, 0.01);
 
-  // --- 2. CURVED 3D RIGHT-BRANCH FLAME SPINE (matches dExtRight bendOffset in wood.js!) ---
-  float brT = saturate((p.x - 0.13) / 0.44);
-  vec3 brBase = mix(vec3(0.115, 0.320, -0.055), vec3(0.575, -0.052, -0.144), brT);
+  // --- 2. TIGHTLY LOCALIZED RIGHT-BRANCH ROOT LICKING FLAME (x = 0.12 .. 0.28 only!) ---
+  float brT = saturate((p.x - 0.125) / 0.44);
+  vec3 brBase = mix(vec2(0.115, 0.320).xyy, vec3(0.575, -0.052, -0.144), brT);
+  brBase.z = mix(-0.055, -0.144, brT);
   vec3 brBend = vec3(
     sin(brT * PI * 1.45 + 2.9 * 3.1) * 0.018,
     sin(brT * PI * 2.1 + 2.9 * 5.7) * 0.018 * 0.45,
     cos(brT * PI * 1.3 + 2.9 * 2.3) * 0.018 * 0.65
   ) * sin(brT * PI);
   vec3 brSpine = brBase + brBend;
-  // Lively vertical 3D tongues rising upward off the burning upper bark of the right branch
-  float brDy = p.y - (brSpine.y + 0.028);
-  float brDz = p.z - (brSpine.z + 0.008);
-  float brSpanMask = smoothstep(0.14, 0.22, p.x) * smoothstep(0.56, 0.44, p.x);
-  float brYMask = smoothstep(-0.042, 0.014, brDy) * smoothstep(0.28, 0.03, brDy);
-  float brZDist = abs(brDz) / mix(0.058, 0.038, brT);
-  float inBranch = brSpanMask * brYMask * smoothstep(1.38, 0.0, brZDist);
+  float brDy = p.y - (brSpine.y + 0.022);
+  float brDz = p.z - (brSpine.z + 0.006);
+  // Strictly confined to inner root where branch touches the central fire (no far-right floating orange triangle!)
+  float brSpanMask = smoothstep(0.12, 0.17, p.x) * smoothFalloff(0.285, 0.195, p.x);
+  float brYMask = smoothstep(-0.032, 0.012, brDy) * smoothFalloff(0.18, 0.02, brDy);
+  float brZDist = abs(brDz) / mix(0.044, 0.028, brT);
+  float inBranch = brSpanMask * brYMask * smoothFalloff(1.30, 0.0, brZDist);
 
-  // Fast outer volumetric reject BEFORE any texture lookup or 3D noise!
-  if (rNorm > 1.38 && inBranch < 0.01) {
+  if (rNorm > 1.42 && inBranch < 0.01) {
     return vec4(0.0);
   }
 
-  // Exact conical teepee front-wall containment:
-  // Below y = 0.315, fire stays physically BEHIND the leaning plane of the front split planks so
-  // hardware depth occlusion (sceneDepth) clips the roaring center V-gap cleanly with ZERO fire
-  // ever leaking across the outer dark faces of the front-left or front-right split planks!
+  // Exact conical teepee front-wall containment
   float teepeeFrontPlaneZ = mix(-0.140, -0.052, saturate((p.y + 0.05) / 0.365));
   float behindFrontPlanks = smoothstep(teepeeFrontPlaneZ - 0.012, teepeeFrontPlaneZ + 0.022, p.z);
   float aboveFrontPlanks = smoothstep(0.295, 0.355, p.y);
-  float plankShield = saturate(max(behindFrontPlanks, aboveFrontPlanks) + inBranch * smoothstep(0.15, 0.22, p.x));
+  float plankShield = saturate(max(behindFrontPlanks, aboveFrontPlanks) + inBranch * smoothstep(0.13, 0.19, p.x));
   if (plankShield <= 0.004) return vec4(0.0);
 
-  // --- 3. DUAL-ORTHOGONAL NAVIER-STOKES FLUID RECONSTRUCTION ---
-  // Slice A: Primary front-facing fluid plane (x, y)
-  vec2 simUvA = (vec2(p.x + dXZ.y * 0.14, p.y) - FIRE_SIM_MIN) * FIRE_SIM_INV;
+  // --- 3. DUAL-ORTHOGONAL NAVIER-STOKES FLUID RECONSTRUCTION (with smooth plume continuation > 1.08m) ---
+  float simY = min(p.y, FIRE_SIM_MAX.y - 0.018);
+  float aboveSim = smoothstep(FIRE_SIM_MAX.y - 0.08, FIRE_BOX_MAX.y, p.y);
+
+  vec2 simUvA = (vec2(p.x + dXZ.y * 0.14 - aboveSim * 0.04, simY) - FIRE_SIM_MIN) * FIRE_SIM_INV;
   bool validA = (simUvA.x > 0.004 && simUvA.x < 0.996 && simUvA.y > 0.004 && simUvA.y < 0.996);
   vec4 simA = validA ? textureLod(uFireSimTex, simUvA, 0.0) : vec4(0.0);
 
-  if (inBranch < 0.02 && simA.g < 0.04 && simA.b < 0.022 && rNorm > 1.05) {
+  if (inBranch < 0.02 && simA.g < 0.03 && simA.b < 0.015 && rNorm > 1.12) {
     return vec4(0.0);
   }
 
-  // Slice B: Rotated orthogonal cross-depth fluid plane driven primarily by Z depth!
   float xOrtho = clamp((dXZ.x * 0.30 - dXZ.y * 0.95) * 0.80, -0.155, 0.155);
-  float yOrtho = p.y - 0.020 + dXZ.y * 0.07;
+  float yOrtho = min(p.y - 0.020 + dXZ.y * 0.07, FIRE_SIM_MAX.y - 0.018);
   vec2 simUvB = (vec2(xOrtho, yOrtho) - FIRE_SIM_MIN) * FIRE_SIM_INV;
   bool validB = (simUvB.x > 0.004 && simUvB.x < 0.996 && simUvB.y > 0.004 && simUvB.y < 0.996);
   vec4 simB = validB ? textureLod(uFireSimTex, simUvB, 0.0) : vec4(0.0);
 
-  // Huge speedup: skip all 3D turbulence math on empty fluid cells!
   float maxSimTemp = max(simA.g, simB.g);
-  if (maxSimTemp < 0.045 && max(simA.b, simB.b) < 0.022) {
+  float maxSimSmoke = max(simA.b, simB.b);
+  if (maxSimTemp < 0.035 && maxSimSmoke < 0.018) {
     return vec4(0.0);
   }
 
-  // --- 4. 3D RISING BILLOWING FOLDS + 1-TAP DIRECTIONAL INTERNAL SELF-SHADING ---
-  float rise = time * 4.0;
-  vec3 flowScale = vec3(9.8, 4.2, 9.8);
+  // --- 4. 3D RISING BILLOWING FOLDS, REACTION SHEETS & SELF-SHADING ---
+  float rise = time * 4.1;
+  vec3 flowScale = vec3(10.5, 4.4, 10.5);
   vec3 flowShift = vec3(0.0, rise, 0.0);
   vec3 flowP1 = p * flowScale - flowShift;
   float nMacro = noise3D(flowP1);
 
-  // 1-tap directional derivative toward the roaring 3D heart:
-  // Distinguishes incandescent inner-facing valleys of each 3D flame curl from cooler deep-orange outer crests!
-  vec3 heartPos = vec3(0.0, 0.33, 0.008);
+  vec3 heartPos = vec3(0.0, 0.32, 0.006);
   vec3 toHeart = normalize(heartPos - p + vec3(1e-5));
-  float nTowardHeart = noise3D((p + toHeart * 0.042) * flowScale - flowShift);
-  // Positive when local 3D billow ridge faces inward toward hot core; negative on cooler outer-facing bulge!
-  float billowLight = saturate(0.52 + (nMacro - nTowardHeart) * 2.45);
+  float nTowardHeart = noise3D((p + toHeart * 0.040) * flowScale - flowShift);
+  float billowLight = saturate(0.52 + (nMacro - nTowardHeart) * 2.60);
 
-  vec3 flowP2 = p * vec3(20.0, 8.8, 20.0) - vec3(sin(time * 1.3) * 0.45, rise * 1.65, cos(time * 1.1) * 0.45);
-  float nDetail = noise3D(flowP2 + vec3(nMacro * 1.5));
+  vec3 flowP2 = p * vec3(22.0, 9.4, 22.0) - vec3(sin(time * 1.35) * 0.45, rise * 1.65, cos(time * 1.15) * 0.45);
+  float nDetail = noise3D(flowP2 + vec3(nMacro * 1.6));
 
+  // Ridge-sheet filaments carve thin folded reaction-sheet curtains instead of solid blobs!
   float ridge3D = 1.0 - abs(nMacro * 2.0 - 1.0);
   float fineRidge = 1.0 - abs(nDetail * 2.0 - 1.0);
-  float curlRelief = 0.62 + 0.30 * ridge3D + 0.24 * fineRidge;
+  float reactionSheet = pow(ridge3D, 1.35) * 0.56 + pow(fineRidge, 1.45) * 0.44;
+  float curlRelief = 0.48 + 0.38 * ridge3D + 0.30 * fineRidge;
 
-  // Organic 3D billowing radial warp: carves bold asymmetric side & front tongues curling around the sticks!
-  float lobeWarp = (nMacro - 0.46) * mix(0.28, 0.62, hNorm) + (nDetail - 0.5) * 0.18;
+  float lobeWarp = (nMacro - 0.46) * mix(0.28, 0.68, hNorm) + (nDetail - 0.5) * 0.22;
   float warpedR = max(0.0, rNorm + lobeWarp);
-  float mainEnv = smoothstep(1.18, 0.14, warpedR) * smoothstep(-0.01, 0.035, p.y);
+  float mainEnv = smoothFalloff(1.18, 0.14, warpedR) * smoothstep(-0.01, 0.035, p.y);
 
-  // Balanced 3D fusion of Slice A (x,y) and Slice B (z_rot,y):
-  // Keeps full rich campfire breadth (no skinny candle pinch!) while carving true 3D foreground/rear tongues!
   float geoTemp = sqrt(max(simA.g * simB.g, 0.0));
   float peakBlend = max(simA.g * 0.88, simB.g * 0.78);
-  float fusedTemp = mix(geoTemp, peakBlend, 0.48 + 0.18 * ridge3D);
+  float fusedTemp = mix(geoTemp, peakBlend, 0.44 + 0.24 * ridge3D);
   float fusedFuel = mix(sqrt(max(simA.r * simB.r, 0.0)), max(simA.r, simB.r), 0.42);
   float fusedReact = 0.55 * simA.a + 0.45 * simB.a;
   float fusedSmoke = 0.55 * simA.b + 0.45 * simB.b;
 
-  float mainLocalTemp = fusedTemp * (0.36 + 0.84 * mainEnv) * curlRelief + fusedReact * 0.12 * mainEnv;
+  float mainLocalTemp = fusedTemp * (0.34 + 0.86 * mainEnv) * curlRelief + fusedReact * 0.18 * mainEnv;
+  // Above y = 1.02, flame temperature fades cleanly out so ONLY wispy smoke continues upward!
+  mainLocalTemp *= smoothFalloff(1.06, 0.76, p.y);
 
-  // Right driftwood branch 3D curling licking tongues (rich gold-to-orange curls, not blown-out white!)
   float brWave = (nMacro - 0.45) * 0.55 + (nDetail - 0.5) * 0.25;
-  float brEnv = inBranch * smoothstep(1.18, 0.08, brZDist + brWave);
-  float brLocalTemp = simA.g * (0.44 + 0.80 * brEnv) * (0.62 + 0.46 * fineRidge) * 1.04;
+  float brEnv = inBranch * smoothFalloff(1.16, 0.08, brZDist + brWave);
+  float brLocalTemp = simA.g * (0.42 + 0.78 * brEnv) * (0.58 + 0.48 * fineRidge);
 
   float localTemp = max(mainLocalTemp, brLocalTemp) * plankShield;
   float activeEnv = max(mainEnv, brEnv) * plankShield;
 
-  // Crisp, sculptural photographic flame silhouette (rich opaque tongues, zero washed-out fog!)
-  float crispFlame = smoothstep(0.22, 0.33, localTemp);
-  float curlingTip = smoothstep(0.155, 0.245, localTemp) * smoothstep(0.42, 0.86, fineRidge) * 0.36;
-  float flameDensity = saturate(crispFlame + curlingTip) * pow(saturate(activeEnv), 0.52);
+  // Crisp reaction-sheet flame density: thin bright folded tongues with deep translucent valleys
+  float crispFlame = smoothstep(0.23, 0.40, localTemp);
+  float sheetAccent = smoothstep(0.15, 0.28, localTemp) * smoothstep(0.36, 0.86, reactionSheet) * 0.62;
+  // Thin folded sheets let charred branches & interior depth layer clearly instead of blowing out to white
+  float shellFactor = mix(0.54, 1.18, smoothstep(0.22, 0.84, reactionSheet + abs(rNorm - 0.50) * 0.42));
+  float flameDensity = saturate((crispFlame * 0.72 + sheetAccent) * shellFactor) * pow(saturate(activeEnv), 0.54);
 
-  // --- 5. DRAMATIC 3D VOLUMETRIC DEPTH & COLOR STRATIFICATION ---
-  // True 3D spherical/ellipsoidal distance to the recessed heart deep inside the wood stack!
-  float heartDist = length((p - heartPos) * vec3(1.00, 0.78, 1.45));
-  float interiorHeart = smoothstep(0.25, 0.04, heartDist);
-  // Camera-facing foreground outer flame skin stays cooler rich tangerine/vermilion
-  // so foreground 3D flame folds cast unmistakable sculptural depth over the white-hot core behind them!
+  // --- 5. 3D CORE DEPTH, REACTION-SHEET TEMPERATURE & PYROLYSIS BLUE FRINGE ---
+  float heartDist = length((p - heartPos) * vec3(1.02, 0.82, 1.45));
+  float interiorHeart = smoothFalloff(0.24, 0.04, heartDist);
   float frontShellCool = smoothstep(-0.015, -0.095, p.z - spineXZ.y);
   float coreDepth = saturate(
     interiorHeart * (1.0 - frontShellCool * 0.65)
-    + brEnv * smoothstep(0.75, 0.15, brZDist) * smoothstep(0.10, 0.015, brDy) * 0.40
+    + brEnv * smoothFalloff(0.75, 0.15, brZDist) * smoothFalloff(0.10, 0.015, brDy) * 0.28
   );
+  outCoreDepth = coreDepth;
 
-  // Sculpted 3D temperature combining Navier-Stokes intensity, recessed core depth, and 3D billow lighting!
-  float baseTemp = saturate((localTemp - 0.17) / 0.98);
-  float sculptedTemp = baseTemp * mix(0.58, 1.08, billowLight * 0.56 + coreDepth * 0.44);
-  sculptedTemp += fusedFuel * 0.22 * coreDepth * smoothstep(0.58, 0.10, hNorm);
-  // Outer 3D shell & foreground curls cap strictly in vivid vermilion-orange-gold (never blow out to flat white!)
-  float shellCap = mix(0.60, 1.0, smoothstep(0.08, 0.78, coreDepth + billowLight * 0.24));
+  float baseTemp = saturate((localTemp - 0.17) / 0.96);
+  float sculptedTemp = baseTemp * mix(0.50, 1.04, billowLight * 0.46 + reactionSheet * 0.28 + coreDepth * 0.34);
+  sculptedTemp += fusedFuel * 0.20 * coreDepth * smoothFalloff(0.58, 0.10, hNorm);
+  float shellCap = mix(0.56, 0.98, smoothstep(0.10, 0.82, coreDepth + billowLight * 0.20));
   float temp01 = saturate(min(sculptedTemp, shellCap));
 
-  float smokeDensity = fusedSmoke * activeEnv * smoothstep(0.56, 0.86, p.y) * 0.08;
+  // Subtle CH*/C2* blue-violet pyrolysis radical ignition strictly at low fuel-rich wood base (y < 0.14)
+  float baseHeightMask = smoothFalloff(0.15, 0.01, p.y) * smoothstep(-0.015, 0.025, p.y);
+  float outerFuelFringe = smoothstep(0.15, 0.48, fusedFuel) * smoothstep(0.08, 0.36, temp01) * smoothFalloff(0.58, 0.24, temp01);
+  float blueFringe = saturate(baseHeightMask * outerFuelFringe * (1.0 - frontShellCool * 0.35) * plankShield);
 
-  return vec4(temp01, flameDensity, smokeDensity, coreDepth);
+  // --- 6. VOLUMETRIC TWILIGHT WOOD SMOKE PLUME ---
+  float smokeNoise = noise3D(p * vec3(5.8, 3.4, 5.8) - vec3(time * 0.26, time * 1.55, 0.0));
+  float smokeCurl = noise3D(p * vec3(11.5, 6.2, 11.5) - vec3(-time * 0.35, time * 2.1, time * 0.2));
+  float smokeWisp = smoothstep(0.22, 0.80, smokeNoise * 0.58 + smokeCurl * 0.28 + nMacro * 0.14);
+  // Large 3D billowing drift breaks up any conical boundary in the upper smoke plume
+  vec2 smokeDrift = vec2(
+    (smokeNoise - 0.5) * 0.18 + sin(p.y * 5.0 - time * 1.9) * 0.045,
+    (smokeCurl - 0.5) * 0.14
+  ) * smoothstep(0.38, 0.95, p.y);
+  float rSmoke = length(vec2(dXZ.x + smokeDrift.x, (dXZ.y + smokeDrift.y) * 1.25)) / max(cylRadius, 0.01);
+  float smokeEnv = smoothFalloff(1.24, 0.05, rSmoke)
+    * smoothstep(0.40, 0.64, p.y)
+    * smoothFalloff(FIRE_BOX_MAX.y - 0.03, 0.78, p.y);
+  float smokeDensity = saturate((fusedSmoke * 1.15 + 0.18 * aboveSim) * smokeEnv * smokeWisp * (1.0 - flameDensity * 0.80));
+
+  return vec4(temp01, flameDensity, smokeDensity, blueFringe);
 }
 
 void integrateVolumetricFire(
@@ -194,7 +203,10 @@ void integrateVolumetricFire(
   float time,
   float jitter,
   float stoke,
+  float fireFlicker,
   vec3 skyAmb,
+  float sunsetStrength,
+  float skyExposure,
   inout vec3 accumColor
 ) {
   vec2 hit = intersectBox(ro, rd, FIRE_BOX_MIN, FIRE_BOX_MAX);
@@ -212,51 +224,69 @@ void integrateVolumetricFire(
   vec3 fireLight = vec3(0.0);
   float transmittance = 1.0;
 
+  vec3 fireCorePos = vec3(0.0, 0.38, 0.0);
+  vec3 sunDir = normalize(vec3(0.84, 0.04, 0.54));
+  float cosSun = dot(rd, sunDir);
+  float sunPhase = phaseHG(cosSun, 0.46) * 2.8;
+
   for (int i = 0; i < 64; i++) {
     if (i >= steps || transmittance < 0.015) break;
 
     vec3 p = ro + rd * t;
-    vec4 field = sampleFireField(p, time, stoke);
+    float coreDepth = 0.0;
+    vec4 field = sampleFireField(p, time, stoke, coreDepth);
     float temp01 = field.x;
     float density = field.y;
     float smoke = field.z;
-    float coreDepth = field.w;
+    float blueFringe = field.w;
 
     if (density > 0.004) {
-      // Rich volumetric fire palette calibrated for AgX:
-      // Outer 3D curls & shadowed folds stay deep saturated vermilion-orange & molten amber,
-      // while ONLY the deep recessed 3D core reaches incandescent creamy white-yellow!
-      vec3 deepVermilion = vec3(0.76, 0.042, 0.001);
-      vec3 richTangerine = vec3(1.0, 0.20, 0.003);
-      vec3 moltenGold = vec3(1.0, 0.56, 0.028);
+      vec3 deepVermilion = vec3(0.74, 0.038, 0.001);
+      vec3 richTangerine = vec3(1.0, 0.19, 0.0025);
+      vec3 moltenGold = vec3(1.0, 0.55, 0.026);
       vec3 incandescentCore = vec3(1.0, 0.94, 0.72);
 
       vec3 emitCol = mix(deepVermilion, richTangerine, smoothstep(0.02, 0.34, temp01));
       emitCol = mix(emitCol, moltenGold, smoothstep(0.34, 0.68, temp01));
       emitCol = mix(emitCol, incandescentCore, smoothstep(0.72, 0.96, temp01));
 
-      // Calibrated HDR radiance: outer folds stay in AgX's richest color-saturation sweet spot (1.2..4.2),
-      // while the deep 3D interior heart surges into incandescent white-gold (10..15) for real 3D depth!
-      float radiance = mix(1.20, 4.1, smoothstep(0.0, 0.58, temp01))
-                     + pow(smoothstep(0.52, 1.0, temp01), 2.35) * (7.5 + 8.0 * coreDepth);
-      radiance *= uFireGain * (1.0 + stoke * 0.30);
+      // Subtle authentic hydrocarbon blue-violet radical ignition at base wood surface
+      vec3 blueFlameCol = vec3(0.16, 0.38, 1.0);
+      emitCol = mix(emitCol, blueFlameCol, blueFringe * 0.42);
 
-      // Strong physical soot absorption on outer orange folds so foreground 3D tongues cast real
-      // optical depth & orange-amber layering across the hotter white-gold core behind them!
-      float opticalWeight = mix(0.68, 0.96, smoothstep(0.05, 0.55, temp01));
-      float sigmaT = density * mix(20.0, 28.0, coreDepth);
+      float radiance = mix(1.15, 4.0, smoothstep(0.0, 0.58, temp01))
+                     + pow(smoothstep(0.54, 1.0, temp01), 2.35) * (7.2 + 7.8 * coreDepth);
+      radiance *= uFireGain * (1.0 + stoke * 0.32);
+
+      float opticalWeight = mix(0.64, 0.94, smoothstep(0.05, 0.55, temp01));
+      float sigmaT = density * mix(18.5, 26.5, coreDepth);
       float stepAlpha = 1.0 - exp(-sigmaT * dt);
 
       fireLight += transmittance * emitCol * radiance * stepAlpha * (0.64 + 0.36 * opticalWeight);
-      transmittance *= (1.0 - stepAlpha * opticalWeight * 0.92);
+      transmittance *= (1.0 - stepAlpha * opticalWeight * 0.90);
     }
 
-    if (smoke > 0.002) {
-      float warmUnder = exp(-max(p.y - 0.60, 0.0) * 2.5);
-      vec3 smokeCol = skyAmb * 0.22 + vec3(0.85, 0.24, 0.04) * warmUnder * 0.14;
-      float smokeAlpha = 1.0 - exp(-smoke * 2.1 * dt);
+    if (smoke > 0.003) {
+      // Physical dual-scattered twilight wood smoke:
+      // 1) Warm firelight scattering from below (Henyey-Greenstein + 1/r^2 attenuation)
+      vec3 toPlume = p - fireCorePos;
+      float dPlume = length(toPlume);
+      vec3 lFire = toPlume / max(dPlume, 0.001);
+      float firePhase = phaseHG(dot(rd, lFire), 0.35) * 2.2;
+      float fireUnderLit = (0.35 + 0.65 * firePhase) / (0.14 + dPlume * dPlume * 4.2);
+      vec3 warmSmokeScatter = vec3(1.0, 0.38, 0.08) * fireUnderLit * fireFlicker * (0.85 + 0.55 * stoke) * uFireGain;
+
+      // 2) Cool ambient twilight sky + warm sunset horizon forward scattering
+      vec3 coolSkyScatter = skyAmb * (0.62 + 0.50 * saturate(p.y * 0.85));
+      vec3 sunsetScatter = vec3(1.22, 0.62, 0.50) * sunPhase * sunsetStrength * skyExposure * 0.34;
+
+      vec3 smokeAlbedo = vec3(0.44, 0.47, 0.54);
+      vec3 smokeCol = smokeAlbedo * (coolSkyScatter + sunsetScatter) + warmSmokeScatter;
+
+      float sigmaSmoke = smoke * (3.8 + stoke * 1.4);
+      float smokeAlpha = 1.0 - exp(-sigmaSmoke * dt);
       fireLight += transmittance * smokeCol * smokeAlpha;
-      transmittance *= (1.0 - smokeAlpha * 0.48);
+      transmittance *= (1.0 - smokeAlpha * 0.78);
     }
 
     t += dt;

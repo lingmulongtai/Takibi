@@ -571,7 +571,9 @@ void main() {
   float fineCrack = saturate(charFissure * 0.72 + smoothstep(0.62, 0.86, crackPattern) * 0.45);
   float rightBranchT = saturate((p.x - 0.12) / 0.24);
   vec3 rightBranchPt = mix(vec3(0.12, 0.32, -0.055), vec3(0.30, 0.17, -0.09), rightBranchT);
-  float rightBranchBurn = smoothFalloff(0.065, 0.020, length(p - rightBranchPt)) * smoothstep(0.15, 0.72, n.y);
+  float rightBranchBurn = smoothFalloff(0.065, 0.020, length(p - rightBranchPt))
+    * smoothstep(0.15, 0.72, n.y)
+    * smoothFalloff(0.27, 0.14, p.x);
   float innerFireExposure = smoothstep(0.42, 0.82, facingFire) * smoothFalloff(0.30, 0.08, radialFromCore);
   float upperStickEdge = stickInFire * fres * 0.72;
   float burnHeat = saturate(innerFireExposure + upperStickEdge + rightBranchBurn * 0.48);
@@ -710,8 +712,20 @@ void main() {
     }
   }
 
-  // Integrate live 3D Navier-Stokes volumetric fire strictly inside tight AABB (~8% of pixels!)
-  integrateVolumetricFire(ro, rd, sceneDepth, uTime, jitter, uStoke, skyAmbAvg, color);
+  // Integrate live 3D Navier-Stokes volumetric fire & backlit wood smoke strictly inside tight AABB
+  integrateVolumetricFire(
+    ro,
+    rd,
+    sceneDepth,
+    uTime,
+    jitter,
+    uStoke,
+    flk,
+    skyAmbAvg,
+    uSunsetStrength,
+    uSkyExposure,
+    color
+  );
 
   fragColor = vec4(max(color, vec3(0.0)), sceneDepth);
 }

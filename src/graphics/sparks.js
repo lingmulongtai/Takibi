@@ -2,9 +2,11 @@ import { createProgram } from './gl-utils.js';
 
 /**
  * GPU-rendered 3D rising campfire sparks & floating embers.
- * Simulates buoyant turbulent thermal trajectories in world space and renders
- * camera-aligned velocity-stretched HDR streaks depth-occluded against the scene's
- * alpha depth channel so sparks weave cleanly in front of and behind the dark charred sticks.
+ * Simulates two physical particle classes:
+ *   1. Buoyant rising micro-embers with helical thermal lift + stochastic outgassing micro-jerks
+ *   2. Heavier ballistic popping wood splinters arcing outward onto the hearth sand
+ * Renders camera-aligned velocity-stretched HDR streaks AND optical Circle-of-Confusion (CoC)
+ * bokeh discs depth-occluded against the scene's alpha depth channel.
  */
 
 const SPARK_VERTEX_SHADER = `#version 300 es
@@ -21,12 +23,16 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamFwd;
 uniform float uFocal;
+uniform float uFocusDist;
+uniform float uCocScale;
 
 out vec2 vLocal;
 out float vLife;
 out float vTemp;
 out float vFlicker;
 out float vRayDist;
+out float vBokehMix;
+out float vEnergyScale;
 
 void main() {
   vec3 rel = aPos - uCamPos;
@@ -45,8 +51,7 @@ void main() {
     (yCam / zCam) * uFocal
   );
 
-  // Project velocity tip for organic motion-blur streak stretching
-  vec3 tipRel = (aPos + aVel * 0.026) - uCamPos;
+  vec3 tipRel = (aPos + aVel * 0.025) - uCamPos;
   float tipZ = max(0.15, dot(tipRel, uCamFwd));
   vec2 tipNdc = vec2(
     (dot(tipRel, uCamRight) / tipZ) * uFocal / aspect,
@@ -54,13 +59,23 @@ void main() {
   );
 
   vec2 deltaPx = (tipNdc - centerNdc) * 0.5 * uResolution;
-  float streakLen = clamp(length(deltaPx), 1.5, 22.0);
+  float streakLen = clamp(length(deltaPx), 1.4, 22.0);
   vec2 dirPx = length(deltaPx) > 0.001 ? normalize(deltaPx) : vec2(0.0, 1.0);
   vec2 perpPx = vec2(-dirPx.y, dirPx.x);
 
-  // Perspective-scaled spark radius in pixels
-  float pxRadius = clamp((aParams.x / zCam) * uResolution.y * 0.58, 1.25, 5.2);
-  vec2 offsetPx = dirPx * (aCorner.y * max(pxRadius, streakLen * 0.55)) + perpPx * (aCorner.x * pxRadius);
+  // Perspective-scaled sharp ember radius + physical Circle-of-Confusion optical bokeh expansion
+  float sharpPx = clamp((aParams.x / zCam) * uResolution.y * 0.56, 1.20, 4.8);
+  float resScale = uResolution.y / 1080.0;
+  float cocPx = (abs(zCam - uFocusDist) / max(zCam, 0.35)) * uCocScale * resScale;
+  float pxRadius = sharpPx + cocPx;
+
+  // Conserve optical energy as bokeh disc expands (bright pinpoint -> soft creamy translucent orb)
+  float bokehRatio = sharpPx / max(pxRadius, 0.5);
+  vBokehMix = smoothstep(0.6, 3.6, cocPx);
+  vEnergyScale = mix(1.0, pow(bokehRatio, 1.35), vBokehMix);
+
+  float halfMajor = mix(max(pxRadius, streakLen * 0.54), max(pxRadius, streakLen * 0.35), vBokehMix);
+  vec2 offsetPx = dirPx * (aCorner.y * halfMajor) + perpPx * (aCorner.x * pxRadius);
 
   vec2 finalNdc = centerNdc + (offsetPx / uResolution) * 2.0;
 
@@ -82,6 +97,8 @@ in float vLife;
 in float vTemp;
 in float vFlicker;
 in float vRayDist;
+in float vBokehMix;
+in float vEnergyScale;
 
 uniform sampler2D uSceneTex;
 uniform vec2 uResolution;
@@ -90,43 +107,45 @@ uniform float uFireGain;
 out vec4 fragColor;
 
 void main() {
-  // Exact 3D occlusion test against the scene raymarch hit distance stored in sceneTex.a!
   vec2 screenUv = gl_FragCoord.xy / uResolution;
   float sceneDepth = textureLod(uSceneTex, screenUv, 0.0).a;
   float occ = smoothstep(vRayDist - 0.04, vRayDist + 0.04, sceneDepth);
   if (occ <= 0.001) discard;
 
-  // Smooth glowing capsule / ember falloff
   float r2 = dot(vLocal, vLocal);
   if (r2 > 1.0) discard;
 
-  float core = exp(-r2 * 5.2);
-  float halo = exp(-r2 * 2.1) * 0.35;
+  // Sharp focus profile (gaussian hot core) blends smoothly into soft-ringed lens bokeh disc
+  float sharpCore = exp(-r2 * 5.2);
+  float sharpHalo = exp(-r2 * 2.1) * 0.35;
+  float bokehDisc = (1.0 - smoothstep(0.62, 1.0, r2)) * (0.76 + 0.28 * smoothstep(0.25, 0.80, r2));
 
-  // Cooling ember color: incandescent gold-white -> rich amber -> deep crimson
-  vec3 hotCol = vec3(1.0, 0.88, 0.52);
+  vec3 hotCol = vec3(1.0, 0.90, 0.56);
   vec3 midCol = vec3(1.0, 0.42, 0.08);
   vec3 coolCol = vec3(0.95, 0.14, 0.015);
   vec3 col = mix(coolCol, midCol, smoothstep(0.0, 0.55, vTemp));
   col = mix(col, hotCol, smoothstep(0.55, 1.0, vTemp));
 
-  float fade = smoothstep(0.0, 0.14, vLife) * smoothstep(1.0, 0.55, vLife);
-  float energy = (core * 11.5 + halo * 3.0) * fade * vFlicker * occ * uFireGain;
+  float fade = smoothstep(0.0, 0.14, vLife) * (1.0 - smoothstep(0.55, 1.0, vLife));
+  float sharpIntensity = sharpCore * 11.5 + sharpHalo * 3.0;
+  float bokehIntensity = bokehDisc * 8.2;
+  float shapeEnergy = mix(sharpIntensity, bokehIntensity, vBokehMix) * vEnergyScale;
 
+  float energy = shapeEnergy * fade * vFlicker * occ * uFireGain;
   fragColor = vec4(col * energy, 0.0);
 }
 `;
 
 export class SparkSystem {
-  constructor(gl, maxSparks = 240) {
+  constructor(gl, maxSparks = 320) {
     this.gl = gl;
     this.maxSparks = maxSparks;
     this.activeLimit = maxSparks;
     this.program = createProgram(gl, SPARK_VERTEX_SHADER, SPARK_FRAGMENT_SHADER, 'sparks');
 
-    // Particle pool
     this.sparks = Array.from({ length: maxSparks }, () => ({
       active: false,
+      heavy: false,
       age: 0,
       maxAge: 1,
       x: 0,
@@ -138,15 +157,15 @@ export class SparkSystem {
       size: 0.004,
       seed: Math.random() * 100,
       swirl: 1.0,
+      jetTimer: 0.25,
     }));
 
     this.spawnAccumulator = 0;
-    this.instanceData = new Float32Array(maxSparks * 10); // pos(3) + vel(3) + params(4)
+    this.instanceData = new Float32Array(maxSparks * 10);
 
     this._initGeometry();
 
-    // Seed an initial warm cloud of rising embers immediately on frame 0
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 48; i++) {
       this._spawnOne(false, Math.random() * 0.85);
     }
   }
@@ -156,7 +175,6 @@ export class SparkSystem {
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
 
-    // Quad vertices (triangle strip)
     const quad = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
     this.quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
@@ -164,7 +182,6 @@ export class SparkSystem {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-    // Dynamic interleaved instance buffer
     this.instanceBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
@@ -190,11 +207,11 @@ export class SparkSystem {
     this.activeLimit = Math.min(this.maxSparks, Math.max(24, count));
   }
 
-  burst(count = 18, boosted = false) {
+  burst(count = 20, boosted = false) {
     let spawned = 0;
     for (let i = 0; i < this.activeLimit && spawned < count; i++) {
       if (!this.sparks[i].active) {
-        this._spawnInto(this.sparks[i], boosted, 0);
+        this._spawnInto(this.sparks[i], boosted, 0, boosted || Math.random() < 0.35);
         spawned++;
       }
     }
@@ -203,39 +220,53 @@ export class SparkSystem {
   _spawnOne(boosted = false, preAgeFrac = 0) {
     for (let i = 0; i < this.activeLimit; i++) {
       if (!this.sparks[i].active) {
-        this._spawnInto(this.sparks[i], boosted, preAgeFrac);
+        this._spawnInto(this.sparks[i], boosted, preAgeFrac, false);
         return;
       }
     }
   }
 
-  _spawnInto(s, boosted, preAgeFrac) {
+  _spawnInto(s, boosted, preAgeFrac, forceHeavy) {
     const angle = Math.random() * Math.PI * 2;
-    const rad = Math.pow(Math.random(), 0.7) * 0.16;
+    const rad = Math.pow(Math.random(), 0.7) * 0.15;
 
-    // Occasionally spawn along the burning right-hand driftwood branch too
-    const fromRightBranch = Math.random() < 0.14;
-    if (fromRightBranch) {
+    const fromRightRoot = Math.random() < 0.08;
+    if (fromRightRoot) {
       const t = Math.random();
-      s.x = 0.22 + t * 0.26;
-      s.y = 0.28 - t * 0.20;
-      s.z = -0.07 - t * 0.05;
+      s.x = 0.13 + t * 0.13;
+      s.y = 0.28 - t * 0.08;
+      s.z = -0.055 - t * 0.025;
     } else {
       s.x = Math.cos(angle) * rad;
-      s.y = 0.14 + Math.random() * 0.34;
+      s.y = 0.13 + Math.random() * 0.34;
       s.z = Math.sin(angle) * rad * 0.85 - 0.02;
     }
 
-    const boostScale = boosted ? 1.45 : 1.0;
-    s.vx = (Math.random() - 0.44) * 0.32 * boostScale;
-    s.vy = (0.48 + Math.random() * 0.78) * boostScale;
-    s.vz = (Math.random() - 0.5) * 0.24 * boostScale;
+    s.heavy = forceHeavy || Math.random() < 0.16;
+    const boostScale = boosted ? 1.48 : 1.0;
 
-    s.maxAge = 1.15 + Math.random() * 2.4;
+    if (s.heavy) {
+      // Heavier popping wood splinter: ballistic outward arc with downward gravity
+      const outAng = Math.random() * Math.PI * 2;
+      const outSpd = (0.28 + Math.random() * 0.56) * boostScale;
+      s.vx = Math.cos(outAng) * outSpd;
+      s.vy = (0.32 + Math.random() * 0.62) * boostScale;
+      s.vz = Math.sin(outAng) * outSpd * 0.85;
+      s.maxAge = 0.85 + Math.random() * 1.15;
+      s.size = 0.0028 + Math.pow(Math.random(), 1.8) * 0.0046;
+    } else {
+      // Lightweight buoyant rising micro-ember
+      s.vx = (Math.random() - 0.44) * 0.32 * boostScale;
+      s.vy = (0.50 + Math.random() * 0.80) * boostScale;
+      s.vz = (Math.random() - 0.5) * 0.25 * boostScale;
+      s.maxAge = 1.25 + Math.random() * 2.55;
+      s.size = 0.0021 + Math.pow(Math.random(), 2.2) * 0.0042;
+    }
+
     s.age = preAgeFrac * s.maxAge;
-    s.size = 0.0022 + Math.pow(Math.random(), 2.2) * 0.0044;
     s.seed = Math.random() * 200;
-    s.swirl = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 1.1);
+    s.swirl = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 1.15);
+    s.jetTimer = 0.14 + Math.random() * 0.42;
     s.active = true;
 
     if (preAgeFrac > 0) {
@@ -245,9 +276,9 @@ export class SparkSystem {
     }
   }
 
-  update(dt, time, stoke = 0) {
+  update(dt, time, stoke = 0, windGust = 0.35) {
     const clampedDt = Math.min(dt, 0.05);
-    const spawnRate = 24.0 + stoke * 55.0;
+    const spawnRate = 28.0 + stoke * 62.0;
     this.spawnAccumulator += clampedDt * spawnRate;
 
     while (this.spawnAccumulator >= 1.0) {
@@ -255,9 +286,8 @@ export class SparkSystem {
       this.spawnAccumulator -= 1.0;
     }
 
-    // Gentle rightward coastal breeze matching the volumetric flame gust
-    const windX = 0.14 + Math.sin(time * 0.65) * 0.09 + Math.sin(time * 1.43 + 1.1) * 0.05;
-    const windZ = 0.03 + Math.cos(time * 0.52) * 0.03;
+    const windX = 0.08 + (windGust - 0.35) * 0.38 + Math.sin(time * 1.43 + 1.1) * 0.05;
+    const windZ = 0.02 + Math.cos(time * 0.52) * 0.03;
 
     let liveCount = 0;
     const buf = this.instanceData;
@@ -274,24 +304,51 @@ export class SparkSystem {
 
       const life01 = s.age / s.maxAge;
 
-      // Helical thermal curl + coastal breeze + buoyancy decay
-      const phase = time * 3.4 + s.seed + s.y * 5.2;
-      const turbX = Math.sin(phase) * 0.55 * s.swirl + Math.cos(phase * 1.7 + 1.1) * 0.28;
-      const turbZ = Math.cos(phase * 1.13) * 0.45 * s.swirl;
-      const buoyancy = (0.38 * (1.0 - life01 * 0.72)) - 0.18 * life01;
+      if (s.heavy) {
+        // Ballistic cooling splinter with air drag & gravity
+        s.vx += (windX * 0.45 - s.vx * 1.2) * clampedDt;
+        s.vy += (-0.98 - s.vy * 0.45) * clampedDt;
+        s.vz += (windZ * 0.45 - s.vz * 1.2) * clampedDt;
+        s.x += s.vx * clampedDt;
+        s.y += s.vy * clampedDt;
+        s.z += s.vz * clampedDt;
+        // Settle softly onto hearth sand
+        if (s.y < -0.028) {
+          s.y = -0.028;
+          s.vx *= 0.25;
+          s.vy = 0;
+          s.vz *= 0.25;
+        }
+      } else {
+        // Stochastic outgassing jet micro-kicks (trapped gas escaping flying ember!)
+        s.jetTimer -= clampedDt;
+        if (s.jetTimer <= 0) {
+          const kickAng = Math.random() * Math.PI * 2;
+          const kickAmp = 0.14 + Math.random() * 0.24;
+          s.vx += Math.cos(kickAng) * kickAmp;
+          s.vz += Math.sin(kickAng) * kickAmp;
+          s.vy += (Math.random() - 0.25) * 0.16;
+          s.jetTimer = 0.16 + Math.random() * 0.48;
+        }
 
-      s.vx += (windX + turbX - s.vx * 1.45) * clampedDt;
-      s.vy += (buoyancy - s.vy * 0.55) * clampedDt;
-      s.vz += (windZ + turbZ - s.vz * 1.45) * clampedDt;
+        const phase = time * 3.5 + s.seed + s.y * 5.2;
+        const turbX = Math.sin(phase) * 0.58 * s.swirl + Math.cos(phase * 1.7 + 1.1) * 0.30;
+        const turbZ = Math.cos(phase * 1.13) * 0.48 * s.swirl;
+        const buoyancy = (0.40 * (1.0 - life01 * 0.72)) - 0.16 * life01;
 
-      s.x += s.vx * clampedDt;
-      s.y += s.vy * clampedDt;
-      s.z += s.vz * clampedDt;
+        s.vx += (windX + turbX - s.vx * 1.42) * clampedDt;
+        s.vy += (buoyancy - s.vy * 0.54) * clampedDt;
+        s.vz += (windZ + turbZ - s.vz * 1.42) * clampedDt;
 
-      const temp01 = Math.max(0.0, 1.0 - Math.pow(life01, 0.85));
+        s.x += s.vx * clampedDt;
+        s.y += s.vy * clampedDt;
+        s.z += s.vz * clampedDt;
+      }
+
+      const temp01 = Math.max(0.0, 1.0 - Math.pow(life01, s.heavy ? 0.72 : 0.88));
       const flicker =
-        0.62 +
-        0.38 * Math.sin(time * 19.0 + s.seed * 3.7) * Math.sin(time * 11.3 + s.seed);
+        0.60 +
+        0.40 * Math.sin(time * 20.0 + s.seed * 3.7) * Math.sin(time * 11.7 + s.seed);
 
       const off = liveCount * 10;
       buf[off + 0] = s.x;
@@ -334,6 +391,8 @@ export class SparkSystem {
     gl.uniform3fv(this.program.uniform('uCamUp'), camera.up);
     gl.uniform3fv(this.program.uniform('uCamFwd'), camera.fwd);
     gl.uniform1f(this.program.uniform('uFocal'), camera.focal);
+    gl.uniform1f(this.program.uniform('uFocusDist'), 2.08);
+    gl.uniform1f(this.program.uniform('uCocScale'), 13.5);
     gl.uniform1f(this.program.uniform('uFireGain'), fireGain);
 
     gl.enable(gl.BLEND);

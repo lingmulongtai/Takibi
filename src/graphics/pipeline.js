@@ -82,12 +82,12 @@ export class TakibiPipeline {
       sandMap: createBeachTerrainTexture(gl, caps.supportsFloatLinear),
     };
 
-    this.sparks = new SparkSystem(gl, 240);
+    this.sparks = new SparkSystem(gl, 320);
     this.sparks.setActiveLimit(this.quality.sparkCount);
 
-    // Real-time GPU Navier-Stokes buoyant fire fluid simulator (pre-warmed to roaring equilibrium!)
-    this.fireSim = new FireFluidSim(gl, this.textures.noise, 192, 168);
-    this.fireSim.warmUp(95);
+    // Real-time GPU Navier-Stokes buoyant fire & smoke fluid simulator (240x208 pre-warmed to equilibrium)
+    this.fireSim = new FireFluidSim(gl, this.textures.noise, 240, 208);
+    this.fireSim.warmUp(105);
 
     this.targets = {
       gBuffer: null,
@@ -291,9 +291,9 @@ export class TakibiPipeline {
       }
     }
 
-    // Step real-time Navier-Stokes buoyant fire fluid simulation & 3D spark physics
-    this.fireSim.step(dt, stoke);
-    this.sparks.update(dt, time, stoke);
+    // Step real-time Navier-Stokes buoyant fire & smoke fluid simulation + 3D spark physics
+    this.fireSim.step(dt, stoke, windGust);
+    this.sparks.update(dt, time, stoke, windGust);
 
     // --- PASS 1: Ultra-Fast Live Scene Pass (Cached G-Buffer + Live 3D Ocean + Live Navier-Stokes Fire!) ---
     const sceneProg = this.programs.scene;
