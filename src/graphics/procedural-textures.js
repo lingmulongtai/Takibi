@@ -165,13 +165,14 @@ export const SAND_MAP_BOUNDS = {
 };
 
 /**
- * Sculpt a single anatomically believable beach footprint + pushed sand berm into the height grid.
+ * Sculpt a single anatomically believable beach footprint (heel strike pad, pinched arch,
+ * ball-of-foot pad, 5 subtle toe impressions, and avalanche sand berm) into the height grid.
  */
 function stampFootprint(height, detail, size, wx, wz, angle, length, width, depth, leftFoot) {
   const spanX = SAND_MAP_BOUNDS.maxX - SAND_MAP_BOUNDS.minX;
   const spanZ = SAND_MAP_BOUNDS.maxZ - SAND_MAP_BOUNDS.minZ;
 
-  const radius = length * 1.45;
+  const radius = length * 1.55;
   const minIx = Math.max(0, Math.floor(((wx - radius - SAND_MAP_BOUNDS.minX) / spanX) * size));
   const maxIx = Math.min(size - 1, Math.ceil(((wx + radius - SAND_MAP_BOUNDS.minX) / spanX) * size));
   const minIz = Math.max(0, Math.floor(((wz - radius - SAND_MAP_BOUNDS.minZ) / spanZ) * size));
@@ -180,6 +181,15 @@ function stampFootprint(height, detail, size, wx, wz, angle, length, width, dept
   const cosA = Math.cos(-angle);
   const sinA = Math.sin(-angle);
   const sideSign = leftFoot ? -1.0 : 1.0;
+
+  // Five anterior toes arched gently from big toe (medial) to pinky toe (lateral)
+  const toes = [
+    { u: -sideSign * 0.25, v: 0.45, rx: 0.20, rz: 0.13, d: 0.44 },
+    { u: -sideSign * 0.04, v: 0.49, rx: 0.14, rz: 0.11, d: 0.36 },
+    { u: sideSign * 0.14, v: 0.47, rx: 0.13, rz: 0.10, d: 0.31 },
+    { u: sideSign * 0.31, v: 0.43, rx: 0.12, rz: 0.09, d: 0.26 },
+    { u: sideSign * 0.46, v: 0.37, rx: 0.11, rz: 0.08, d: 0.21 },
+  ];
 
   for (let iz = minIz; iz <= maxIz; iz++) {
     const z = SAND_MAP_BOUNDS.minZ + ((iz + 0.5) / size) * spanZ;
@@ -196,37 +206,52 @@ function stampFootprint(height, detail, size, wx, wz, angle, length, width, dept
 
       const u = lx / width;
       const v = ly / length;
-      if (u * u + v * v > 2.6) continue;
+      if (u * u + v * v > 2.8) continue;
 
-      // Two-lobe silhouette: rounded heel + wider angled forefoot
-      const heelU = (u - sideSign * 0.04) / 0.66;
-      const heelV = (v + 0.44) / 0.44;
+      // Two-lobe silhouette: rounded heel + wider angled forefoot with medial arch narrowing
+      const heelU = (u - sideSign * 0.04) / 0.60;
+      const heelV = (v + 0.42) / 0.42;
       const dHeel = Math.sqrt(heelU * heelU + heelV * heelV);
 
-      const ballU = (u + sideSign * 0.06) / 0.88;
-      const ballV = (v - 0.24) / 0.54;
+      const ballU = (u + sideSign * 0.05) / 0.84;
+      const ballV = (v - 0.18) / 0.44;
       const dBall = Math.sqrt(ballU * ballU + ballV * ballV);
 
       // Smooth minimum of heel and ball creates realistic pinched arch
-      const k = 0.28;
+      const k = 0.24;
       const hBlend = Math.max(0.0, Math.min(1.0, 0.5 + (0.5 * (dBall - dHeel)) / k));
       const dFoot = dBall * (1.0 - hBlend) + dHeel * hBlend - k * hBlend * (1.0 - hBlend);
 
-      // Depressed sole cavity (deeper at heel & ball)
-      const soleMask = Math.exp(-Math.pow(Math.max(0.0, dFoot) / 0.72, 3.0));
-      const heelDeep = 0.78 + 0.34 * Math.exp(-dHeel * dHeel * 1.4);
-      const ballDeep = 0.76 + 0.28 * Math.exp(-dBall * dBall * 1.5);
-      const depression = -depth * soleMask * Math.max(heelDeep, ballDeep);
+      // Depressed sole cavity (distinct heel strike & ball pad)
+      const soleMask = Math.exp(-Math.pow(Math.max(0.0, dFoot) / 0.68, 3.1));
+      const heelDeep = 0.82 + 0.36 * Math.exp(-dHeel * dHeel * 1.6);
+      const ballDeep = 0.78 + 0.30 * Math.exp(-dBall * dBall * 1.7);
 
-      // Displaced raised sand rim/berm around the edge (stronger at heel kick-back and sides)
-      const rimDist = (dFoot - 0.96) / 0.38;
-      const rimBias = 0.85 + 0.38 * Math.max(0.0, -v) + 0.18 * Math.abs(u);
-      const berm = depth * 0.46 * rimBias * Math.exp(-rimDist * rimDist);
+      let toeDepression = 0.0;
+      if (v > 0.22 && v < 0.75) {
+        for (let t = 0; t < toes.length; t++) {
+          const toe = toes[t];
+          const tu = (u - toe.u) / toe.rx;
+          const tv = (v - toe.v) / toe.rz;
+          const tr2 = tu * tu + tv * tv;
+          if (tr2 < 3.0) {
+            toeDepression += toe.d * Math.exp(-tr2 * 1.35);
+          }
+        }
+      }
+
+      const depression = -depth * (soleMask * Math.max(heelDeep, ballDeep) + toeDepression * 0.62);
+
+      // Displaced push-off avalanche berm around rim (stronger at heel kick-back and toe push)
+      const rimDist = (dFoot - 0.94) / 0.36;
+      const pushOff = 0.32 * Math.exp(-Math.pow((v - 0.58) / 0.22, 2.0)) * Math.exp(-u * u * 1.4);
+      const rimBias = 0.76 + 0.42 * Math.max(0.0, -v) + 0.18 * Math.abs(u) + pushOff;
+      const berm = depth * 0.40 * rimBias * Math.exp(-rimDist * rimDist);
 
       const idx = row + ix;
       height[idx] += depression + berm;
-      // Record compacted bowl vs disturbed rim in detail channel
-      detail[idx] = Math.max(-1.0, Math.min(1.0, detail[idx] + berm * 12.0 - soleMask * 0.45));
+      // Record compacted sole vs disturbed rim & dampen wind ripples inside footprint
+      detail[idx] = Math.max(-1.0, Math.min(1.0, detail[idx] + berm * 12.0 - soleMask * 0.55));
     }
   }
 }
@@ -270,17 +295,19 @@ function stampSandScoop(height, detail, size, wx, wz, rx, rz, angle, depth) {
 }
 
 /**
- * 768x768 RGBA16F sculpted beach terrain texture:
+ * 1024x1024 RGBA16F sculpted beach terrain texture:
  * R: height (meters)
  * G: dh/dx analytical slope
  * B: dh/dz analytical slope
  * A: disturbance / micro-cavity AO & loose rim mask (0..1)
  */
 export function createBeachTerrainTexture(gl, supportsFloatLinear) {
-  const size = 768;
+  const size = 1024;
   const count = size * size;
   const height = new Float32Array(count);
+  const rippleGrid = new Float32Array(count);
   const detail = new Float32Array(count);
+  const trampleMask = new Float32Array(count);
 
   const noise = createSeamlessValueNoise2D(128, 0x5a9d001);
   const rand = mulberry32(0xbeac471);
@@ -288,7 +315,7 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
   const spanX = SAND_MAP_BOUNDS.maxX - SAND_MAP_BOUNDS.minX;
   const spanZ = SAND_MAP_BOUNDS.maxZ - SAND_MAP_BOUNDS.minZ;
 
-  // 1. Base beach contour: gentle slope down toward ocean, subtle natural dunes & wind ripples
+  // 1. Base beach contour: gentle slope toward ocean, subtle natural dunes & skewed wind ripples
   for (let iz = 0; iz < size; iz++) {
     const v = (iz + 0.5) / size;
     const z = SAND_MAP_BOUNDS.minZ + v * spanZ;
@@ -302,77 +329,97 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
       const u = (ix + 0.5) / size;
       const x = SAND_MAP_BOUNDS.minX + u * spanX;
 
-      // Macro beach undulations + slight foreground rise
+      // Macro beach undulations + subtle coastal berm
       const slopeTowardSea = -0.028 * Math.max(0.0, z + 1.0);
-      const n1 = (noise(u, v, 3.0) - 0.5) * 0.085;
-      const n2 = (noise(u + 0.31, v + 0.17, 7.0) - 0.5) * 0.042;
-      const n3 = (noise(u + 0.73, v + 0.41, 16.0) - 0.5) * 0.018;
-      const n4 = (noise(u + 0.13, v + 0.89, 34.0) - 0.5) * 0.007;
+      const n1 = (noise(u, v, 3.0) - 0.5) * 0.068;
+      const n2 = (noise(u + 0.31, v + 0.17, 7.0) - 0.5) * 0.032;
+      const n3 = (noise(u + 0.73, v + 0.41, 16.0) - 0.5) * 0.012;
+      const n4 = (noise(u + 0.13, v + 0.89, 34.0) - 0.5) * 0.005;
 
-      // Subtle cross-beach wind ripples
-      const warp = noise(u, v, 8.0) * 1.4;
-      const ripple = Math.sin(z * 11.5 + x * 2.2 + warp * 3.1) * 0.0045;
+      // Skewed asymmetric wind-blown sand ripples (風紋: steep leeward face, gentle windward slope)
+      const warp = noise(u, v, 6.5) * 1.45 + noise(u + 0.51, v + 0.23, 13.0) * 0.55;
+      const ripplePhase = z * 13.5 + x * 2.8 + warp * 3.4;
+      const skewedRipple = Math.sin(ripplePhase + 0.34 * Math.sin(ripplePhase)) * 0.0024;
 
-      // Shallow hand-dug campfire ring basin at (0, 0) with gently piled perimeter
+      // Subtle natural campfire depression at (0, 0) with gentle hearth lip (avoids harsh ring shadow!)
       const fireR = Math.hypot(x, z);
-      const fireBasin = -0.042 * Math.exp(-fireR * fireR * 2.6);
-      const fireRing = 0.026 * Math.exp(-Math.pow((fireR - 0.82) / 0.42, 2.0));
+      const fireBasin = -0.018 * Math.exp(-fireR * fireR * 3.8);
+      const fireRing = 0.006 * Math.exp(-Math.pow((fireR - 0.50) / 0.36, 2.0));
 
       height[row + ix] =
-        slopeTowardSea + (n1 + n2 + n3 + n4 + ripple) * drySmooth + fireBasin + fireRing;
-      detail[row + ix] = (n3 * 16.0 + n4 * 24.0) * drySmooth;
+        slopeTowardSea + (n1 + n2 + n3 + n4) * drySmooth + fireBasin + fireRing;
+      rippleGrid[row + ix] = skewedRipple * drySmooth;
+      detail[row + ix] = (n3 * 14.0 + n4 * 18.0) * drySmooth;
     }
   }
 
-  // 2. Broader irregular sand scoops & uneven depressions across foreground & midground
-  for (let i = 0; i < 65; i++) {
-    const x = (rand() - 0.5) * 8.2;
-    const z = -2.6 + rand() * 6.8;
-    if (Math.hypot(x, z) < 0.62) continue;
-    const rx = 0.16 + rand() * 0.28;
-    const rz = 0.14 + rand() * 0.24;
-    const depth = (0.016 + rand() * 0.028) * Math.max(0.25, Math.min(1.0, (4.8 - z) / 2.2));
-    stampSandScoop(height, detail, size, x, z, rx, rz, rand() * Math.PI * 2, depth);
-  }
+  // Helper to stamp an undisturbed-ripple suppression + subtle natural sitting/scuff hollow along trails
+  const stampDisturbance = (wx, wz, rad, amount = 1.0) => {
+    const minIx = Math.max(0, Math.floor(((wx - rad - SAND_MAP_BOUNDS.minX) / spanX) * size));
+    const maxIx = Math.min(size - 1, Math.ceil(((wx + rad - SAND_MAP_BOUNDS.minX) / spanX) * size));
+    const minIz = Math.max(0, Math.floor(((wz - rad - SAND_MAP_BOUNDS.minZ) / spanZ) * size));
+    const maxIz = Math.min(size - 1, Math.ceil(((wz + rad - SAND_MAP_BOUNDS.minZ) / spanZ) * size));
+    for (let iz = minIz; iz <= maxIz; iz++) {
+      const z = SAND_MAP_BOUNDS.minZ + ((iz + 0.5) / size) * spanZ;
+      const dz = z - wz;
+      const row = iz * size;
+      for (let ix = minIx; ix <= maxIx; ix++) {
+        const x = SAND_MAP_BOUNDS.minX + ((ix + 0.5) / size) * spanX;
+        const dx = x - wx;
+        const r2 = (dx * dx + dz * dz) / (rad * rad);
+        if (r2 < 1.0) {
+          const w = Math.pow(1.0 - r2, 1.5) * amount;
+          trampleMask[row + ix] = Math.min(1.0, trampleMask[row + ix] + w);
+        }
+      }
+    }
+  };
 
-  // 3. Natural walking trails of footprints curving through the foreground and around the fire
-  for (let trail = 0; trail < 14; trail++) {
-    let x = -4.2 + rand() * 8.4;
-    let z = -2.4 + rand() * 5.8;
-    let heading = (rand() - 0.5) * Math.PI * 2.0;
-    const steps = 8 + Math.floor(rand() * 11);
-    const stride = 0.34 + rand() * 0.14;
+  // 2. Three natural human walking trails approaching & circling the campfire (leaving clean rippled patches!)
+  const trails = [
+    { startX: -1.85, startZ: -2.25, heading: 0.72, steps: 9, stride: 0.42 },
+    { startX: 2.15, startZ: -2.05, heading: 2.38, steps: 10, stride: 0.41 },
+    { startX: -0.95, startZ: 1.55, heading: -0.18, steps: 9, stride: 0.43 },
+  ];
+
+  for (let t = 0; t < trails.length; t++) {
+    let x = trails[t].startX;
+    let z = trails[t].startZ;
+    let heading = trails[t].heading;
+    const steps = trails[t].steps;
+    const stride = trails[t].stride;
 
     for (let s = 0; s < steps; s++) {
-      heading += (rand() - 0.5) * 0.34;
+      heading += (rand() - 0.5) * 0.24;
       const leftFoot = s % 2 === 0;
-      const lat = (leftFoot ? -1 : 1) * 0.085;
+      const lat = (leftFoot ? -1 : 1) * 0.088;
       const fx = x + Math.cos(heading + Math.PI * 0.5) * lat;
       const fz = z + Math.sin(heading + Math.PI * 0.5) * lat;
 
       if (
-        fx > SAND_MAP_BOUNDS.minX + 0.4 &&
-        fx < SAND_MAP_BOUNDS.maxX - 0.4 &&
-        fz > SAND_MAP_BOUNDS.minZ + 0.3 &&
-        fz < 4.4 &&
+        fx > SAND_MAP_BOUNDS.minX + 0.5 &&
+        fx < SAND_MAP_BOUNDS.maxX - 0.5 &&
+        fz > SAND_MAP_BOUNDS.minZ + 0.4 &&
+        fz < 4.2 &&
         Math.hypot(fx, fz) > 0.68
       ) {
-        const footLen = 0.24 + rand() * 0.06;
-        const footWid = 0.105 + rand() * 0.025;
-        const shoreFade = Math.max(0.2, Math.min(1.0, (4.6 - fz) / 1.8));
-        const depth = (0.022 + rand() * 0.024) * shoreFade;
+        const footLen = 0.235 + rand() * 0.035;
+        const footWid = 0.098 + rand() * 0.016;
+        const shoreFade = Math.max(0.22, Math.min(1.0, (4.4 - fz) / 1.8));
+        const depth = (0.019 + rand() * 0.014) * shoreFade;
         stampFootprint(
           height,
           detail,
           size,
           fx,
           fz,
-          heading + (rand() - 0.5) * 0.22,
+          heading + (rand() - 0.5) * 0.14,
           footLen,
           footWid,
           depth,
           leftFoot,
         );
+        stampDisturbance(fx, fz, 0.28, 0.85);
       }
 
       x += Math.cos(heading) * stride;
@@ -380,31 +427,41 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
     }
   }
 
-  // 4. Dense foreground hero footprints (directly matching the richly trampled foreground sand)
-  for (let i = 0; i < 155; i++) {
-    const x = (rand() - 0.5) * 6.4;
-    const z = -2.5 + rand() * 5.8;
-    const distFire = Math.hypot(x, z);
-    if (distFire < 0.64) continue;
+  // 3. ~26 natural resting/standing footprints & subtle heel scuffs gathered organically around the fire ring
+  for (let i = 0; i < 26; i++) {
+    const ang = (i / 26) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+    const r = 0.74 + Math.pow(rand(), 0.75) * 1.95;
+    const x = Math.cos(ang) * r * 1.15;
+    const z = Math.sin(ang) * r * 0.92 - 0.15;
+    if (z < -2.35 || z > 3.7 || Math.abs(x) > 4.2) continue;
 
-    // Slightly deeper, crispier tracks in the foreground & firelight zone
-    const nearBonus = z < 1.6 ? 1.15 : 0.85;
-    const shoreFade = Math.max(0.18, Math.min(1.0, (4.7 - z) / 2.0));
-    const footLen = 0.21 + rand() * 0.09;
-    const footWid = 0.095 + rand() * 0.032;
-    const depth = (0.02 + rand() * 0.028) * nearBonus * shoreFade;
+    const faceFire = Math.atan2(-z, -x) + (rand() - 0.5) * 0.75;
+    const shoreFade = Math.max(0.25, Math.min(1.0, (4.3 - z) / 1.7));
+    const depth = (0.014 + rand() * 0.016) * shoreFade;
     stampFootprint(
       height,
       detail,
       size,
       x,
       z,
-      rand() * Math.PI * 2,
-      footLen,
-      footWid,
+      faceFire,
+      0.22 + rand() * 0.04,
+      0.095 + rand() * 0.018,
       depth,
-      rand() < 0.5,
+      i % 2 === 0,
     );
+    stampDisturbance(x, z, 0.26, 0.75);
+  }
+
+  // 4. Subtle broader resting sand hollows (2-3 gentle seated spots near the fire, zero lunar craters)
+  stampSandScoop(height, detail, size, -0.92, -0.78, 0.34, 0.26, 0.45, 0.018);
+  stampDisturbance(-0.92, -0.78, 0.48, 0.85);
+  stampSandScoop(height, detail, size, 1.05, -0.68, 0.36, 0.27, -0.35, 0.017);
+  stampDisturbance(1.05, -0.68, 0.48, 0.85);
+
+  // Dampen wind ripples inside trampled footprints & hearth ring so undisturbed sand keeps crisp wind ripples
+  for (let i = 0; i < count; i++) {
+    height[i] += rippleGrid[i] * Math.max(0.08, 1.0 - trampleMask[i] * 0.92);
   }
 
   // 5. Light Gaussian-like 3x3 relaxation pass to mimic natural angle-of-repose of dry sand
@@ -427,14 +484,14 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
         height[zPrev + xNext] +
         height[zNext + xPrev] +
         height[zNext + xNext];
-      smoothed[zCurr + ix] = center * 0.36 + cross * 0.11 + diag * 0.05;
+      smoothed[zCurr + ix] = center * 0.38 + cross * 0.11 + diag * 0.045;
     }
   }
 
   // 6. Bake shoreline slope, relief boost & dry-to-wet smoothing directly into RGBA16F
   //    so runtime sandHeight() is a SINGLE texture fetch with zero per-step noise math!
   const SEA_LEVEL = -0.24;
-  const RELIEF_BOOST = 1.44;
+  const RELIEF_BOOST = 1.24;
   const finalHeight = new Float32Array(count);
 
   const smoothstepJS = (e0, e1, x) => {
@@ -457,14 +514,13 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
       const shoreNoise =
         (noise(u, 0.25, 4.0) - 0.5) * 0.36 + (noise(u + 0.37, 0.61, 9.0) - 0.5) * 0.14;
       const shoreLine = 5.25 + Math.sin(x * 0.3 + 0.5) * 0.30 + shoreNoise;
-      // Gentle natural beach slope crossing SEA_LEVEL (-0.24) right around z = 5.6m (no early cliff drop!)
       const shoreT = smoothstepJS(shoreLine - 0.85, shoreLine + 1.35, z);
 
       finalHeight[row + ix] = hFoot + (SEA_LEVEL - 0.12 - hFoot) * shoreT;
     }
   }
 
-  // 7. Compute exact world-space gradients (dh/dx, dh/dz) and pack into RGBA32F -> RGBA16F
+  // 7. Compute exact world-space gradients (dh/dx, dh/dz) and pack into RGBA16F
   const dxWorld = spanX / size;
   const dzWorld = spanZ / size;
   const rgba = new Float32Array(count * 4);
@@ -484,19 +540,18 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
       const dhdx = (finalHeight[zCurr + xNext] - finalHeight[zCurr + xPrev]) / (2.0 * dxWorld);
       const dhdz = (finalHeight[zNext + ix] - finalHeight[zPrev + ix]) / (2.0 * dzWorld);
 
-      // Compute local curvature / cavity ambient occlusion proxy from Laplacian
       const avgNeighbors =
         0.25 *
         (finalHeight[zCurr + xPrev] +
           finalHeight[zCurr + xNext] +
           finalHeight[zPrev + ix] +
           finalHeight[zNext + ix]);
-      const concavity = Math.max(-1.0, Math.min(1.0, (h - avgNeighbors) * 200.0));
+      const concavity = Math.max(-1.0, Math.min(1.0, (h - avgNeighbors) * 65.0));
       const rawAo = Math.max(
-        0.15,
-        Math.min(1.0, 0.72 + concavity * 0.28 + detail[zCurr + ix] * 0.08),
+        0.48,
+        Math.min(1.0, 0.86 + concavity * 0.16 + detail[zCurr + ix] * 0.05),
       );
-      const ao = 0.85 + (rawAo - 0.85) * dryRelief;
+      const ao = 0.90 + (rawAo - 0.90) * dryRelief;
 
       const out = (zCurr + ix) * 4;
       rgba[out + 0] = h;

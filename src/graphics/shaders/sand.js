@@ -1,6 +1,7 @@
 /**
- * Sculpted coastal beach sand heightfield, micro-grain / shell detail,
- * wet shoreline transition, and dual-source grazing twilight + campfire lighting.
+ * Sculpted coastal beach sand heightfield, bicubic B-spline surface evaluation,
+ * micro-grain / quartz glint / shell detail, wet shoreline transition, and
+ * Oren-Nayar + asperity dust grazing BRDF.
  */
 
 export const SAND_GLSL = /* glsl */ `
@@ -10,17 +11,49 @@ uniform float uAmbientBoost;
 const vec2 SAND_MIN = vec2(-5.5, -3.5);
 const vec2 SAND_MAX = vec2(5.5, 7.5);
 const vec2 SAND_INV_SPAN = 1.0 / (SAND_MAX - SAND_MIN);
+const float SAND_TEX_SIZE = 1024.0;
+const float SAND_TEXEL = 1.0 / SAND_TEX_SIZE;
 
 const float SEA_LEVEL = -0.24;
 const float SAND_MAX_HEIGHT = 0.22;
 
-// Ultra-fast single-fetch sculpted beach heightfield!
-// All footprint relief, dry-to-wet smoothing, and scalloped shoreline slope are pre-baked into uSandMap.
-vec4 sampleSandField(vec2 xz) {
-  vec2 uv = (xz - SAND_MIN) * SAND_INV_SPAN;
-  vec4 tex = textureLod(uSandMap, clamp(uv, vec2(0.002), vec2(0.998)), 0.0);
+// 4-tap hardware-bilinear-accelerated Bicubic B-Spline filter on 1024x1024 RGBA16F uSandMap:
+// Completely eliminates piecewise linear texel faceting inside close foreground footprints!
+vec4 sampleSandBicubic(vec2 uv) {
+  vec2 tc = uv * SAND_TEX_SIZE - 0.5;
+  vec2 i = floor(tc);
+  vec2 f = tc - i;
 
-  // Fast path: 99% of visible beach rays fall inside the 11x11m sculpted hero patch -> ZERO extra math!
+  vec2 f2 = f * f;
+  vec2 f3 = f2 * f;
+
+  vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+  vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+  vec2 w3 = f3 / 6.0;
+
+  vec2 g0 = w0 + w1;
+  vec2 g1 = w2 + w3;
+  vec2 h0 = (i - 0.5 + w1 / max(g0, vec2(1e-5))) * SAND_TEXEL;
+  vec2 h1 = (i + 1.5 + w3 / max(g1, vec2(1e-5))) * SAND_TEXEL;
+
+  h0 = clamp(h0, vec2(0.001), vec2(0.999));
+  h1 = clamp(h1, vec2(0.001), vec2(0.999));
+
+  vec4 t00 = textureLod(uSandMap, vec2(h0.x, h0.y), 0.0);
+  vec4 t10 = textureLod(uSandMap, vec2(h1.x, h0.y), 0.0);
+  vec4 t01 = textureLod(uSandMap, vec2(h0.x, h1.y), 0.0);
+  vec4 t11 = textureLod(uSandMap, vec2(h1.x, h1.y), 0.0);
+
+  return mix(mix(t00, t10, g1.x), mix(t01, t11, g1.x), g1.y);
+}
+
+// High-precision sculpted beach field for shading & normals (bicubic near camera, bilinear far).
+vec4 sampleSandField(vec2 xz, float distToCam) {
+  vec2 uv = (xz - SAND_MIN) * SAND_INV_SPAN;
+  vec2 clampedUv = clamp(uv, vec2(0.002), vec2(0.998));
+  vec4 tex = (distToCam < 8.5) ? sampleSandBicubic(clampedUv) : textureLod(uSandMap, clampedUv, 0.0);
+
   if (uv.x > 0.02 && uv.x < 0.98 && uv.y > 0.02 && uv.y < 0.98) {
     return tex;
   }
@@ -51,38 +84,51 @@ float sandHeight(vec2 xz) {
   return mix(h, mix(baseSlope, SEA_LEVEL - 0.14, shoreT), outFactor);
 }
 
-// High-resolution sand normal combining float16 footprint gradients + chunky disturbed sand + fine grit
+float sandHeightExact(vec2 xz) {
+  vec2 uv = (xz - SAND_MIN) * SAND_INV_SPAN;
+  if (uv.x > 0.02 && uv.x < 0.98 && uv.y > 0.02 && uv.y < 0.98) {
+    return sampleSandBicubic(clamp(uv, vec2(0.002), vec2(0.998))).r;
+  }
+  return sandHeight(xz);
+}
+
+// High-resolution sand normal combining bicubic float16 footprint gradients + chunky clods + quartz micro-facets
 vec3 computeSandNormal(vec2 xz, float distToCam, out float ao, out float grainSparkle) {
-  vec4 field = sampleSandField(xz);
+  vec4 field = sampleSandField(xz, distToCam);
   ao = field.a;
 
-  float mesoFade = smoothstep(9.5, 1.0, distToCam);
-  float microFade = smoothstep(5.2, 0.5, distToCam);
+  float mesoFade = smoothFalloff(9.5, 1.0, distToCam);
+  float microFade = smoothFalloff(5.6, 0.4, distToCam);
 
-  // Medium disturbed sand ripples & small irregular sand clods (eliminates smooth CG patches!)
-  float epsM = 0.028;
-  float hmX = fbm2D((xz + vec2(epsM, 0.0)) * 5.2) - fbm2D((xz - vec2(epsM, 0.0)) * 5.2);
-  float hmZ = fbm2D((xz + vec2(0.0, epsM)) * 5.2) - fbm2D((xz - vec2(0.0, epsM)) * 5.2);
+  // Medium disturbed sand ripples & natural irregular sand clods
+  float epsM = 0.026;
+  float hmX = fbm2D((xz + vec2(epsM, 0.0)) * 5.0) - fbm2D((xz - vec2(epsM, 0.0)) * 5.0);
+  float hmZ = fbm2D((xz + vec2(0.0, epsM)) * 5.0) - fbm2D((xz - vec2(0.0, epsM)) * 5.0);
 
   // Fine granular sand texture
-  float epsF = 0.008;
-  float hfX = noise2D((xz + vec2(epsF, 0.0)) * 28.0) - noise2D((xz - vec2(epsF, 0.0)) * 28.0);
-  float hfZ = noise2D((xz + vec2(0.0, epsF)) * 28.0) - noise2D((xz - vec2(0.0, epsF)) * 28.0);
+  float epsF = 0.007;
+  float hfX = noise2D((xz + vec2(epsF, 0.0)) * 32.0) - noise2D((xz - vec2(epsF, 0.0)) * 32.0);
+  float hfZ = noise2D((xz + vec2(0.0, epsF)) * 32.0) - noise2D((xz - vec2(0.0, epsF)) * 32.0);
 
-  // Ultra-fine foreground sand grain grit & sparkle
-  float nGritX = noise2D((xz + vec2(0.003, 0.0)) * 135.0) - 0.5;
-  float nGritZ = noise2D((xz + vec2(0.0, 0.003)) * 135.0) - 0.5;
-  float nSpark = noise2D(xz * 82.0 + vec2(11.3, 7.9)) * 0.45 + noise2D(xz * 175.0 + vec2(3.7, 23.1)) * 0.55;
+  // Crisp discrete quartz sand grains & angled micro-facets (sparkle under firelight)
+  vec2 grainCell = floor(xz * 210.0);
+  vec2 grainRnd = hash22(grainCell) - 0.5;
+  float nGritX = (noise2D((xz + vec2(0.0025, 0.0)) * 148.0) - 0.5) + grainRnd.x * 0.22;
+  float nGritZ = (noise2D((xz + vec2(0.0, 0.0025)) * 148.0) - 0.5) + grainRnd.y * 0.22;
 
   // Dampen micro-roughness smoothly on wet wave-smoothed shoreline sand
-  float dryMask = smoothstep(5.4, 3.8, xz.y);
+  float dryMask = smoothFalloff(5.4, 3.8, xz.y);
 
-  vec2 grad = field.gb * 1.18;
-  grad += vec2(hmX, hmZ) * 0.62 * mesoFade * dryMask;
-  grad += vec2(hfX, hfZ) * 0.42 * mesoFade * dryMask;
-  grad += vec2(nGritX, nGritZ) * 0.52 * microFade * dryMask;
+  vec2 grad = field.gb * 1.15;
+  grad += vec2(hmX, hmZ) * 0.52 * mesoFade * dryMask;
+  grad += vec2(hfX, hfZ) * 0.36 * mesoFade * dryMask;
+  grad += vec2(nGritX, nGritZ) * 0.48 * microFade * dryMask;
 
-  grainSparkle = smoothstep(0.66, 0.95, nSpark) * microFade;
+  // Rare tiny crystalline quartz facets tilted toward camera/fire
+  float crystalMask = step(0.90, hash12(grainCell + 41.3));
+  float nSpark = noise2D(xz * 96.0 + vec2(11.3, 7.9)) * 0.4 + noise2D(xz * 195.0 + vec2(3.7, 23.1)) * 0.6;
+  grainSparkle = saturate(smoothstep(0.68, 0.96, nSpark) * 0.72 + crystalMask * 0.55) * microFade;
+
   return normalize(vec3(-grad.x, 1.0, -grad.y));
 }
 
@@ -112,36 +158,51 @@ void evaluateSandAlbedo(vec2 xz, float distToCam, float wetness, out vec3 albedo
   float mesoVar = noise2D(xz * 7.5);
   float grainVar = noise2D(xz * 48.0);
 
-  // Neutral-cool coastal sand base (reads deep twilight slate-blue in shadow & rich tangerine under fire!)
-  vec3 drySand = mix(vec3(0.18, 0.175, 0.185), vec3(0.27, 0.255, 0.245), macroVar * 0.55 + mesoVar * 0.30 + grainVar * 0.15);
+  // Neutral-warm coastal quartz sand (reads deep twilight slate-blue in shadow & rich amber under fire)
+  vec3 drySand = mix(
+    vec3(0.165, 0.162, 0.172),
+    vec3(0.258, 0.244, 0.232),
+    macroVar * 0.55 + mesoVar * 0.30 + grainVar * 0.15
+  );
 
-  // Dark soot & ash darkened circle directly under the campfire logs
+  // Dark soot, carbon dust & ash halo around the campfire hearth
   float fireDist = length(xz);
-  float sootMask = exp(-fireDist * fireDist * 4.8);
-  drySand = mix(drySand, vec3(0.018, 0.015, 0.016), sootMask * 0.90);
+  float sootMask = exp(-fireDist * fireDist * 4.4);
+  float ashRing = exp(-pow((fireDist - 0.30) / 0.13, 2.0));
+  drySand = mix(drySand, vec3(0.016, 0.014, 0.015), sootMask * 0.90);
+  drySand = mix(drySand, vec3(0.21, 0.20, 0.19), ashRing * 0.26);
 
-  // Tiny natural broken shell fragments & dark mineral grains (fine-scaled, zero polka-dot artifacts!)
-  float microVis = smoothstep(4.2, 0.6, distToCam);
-  vec2 cellA = floor(xz * 74.0);
-  vec2 fuvA = fract(xz * 74.0);
+  // Tiny natural broken shell fragments & dark mineral grains
+  float microVis = smoothFalloff(4.5, 0.6, distToCam);
+  vec2 cellA = floor(xz * 76.0);
+  vec2 fuvA = fract(xz * 76.0);
   vec2 rndA = hash22(cellA);
   float dShell = length((fuvA - (0.2 + 0.6 * rndA)) * vec2(1.0, 1.45));
-  float shellDot = smoothstep(0.16, 0.03, dShell) * step(0.935, hash12(cellA + 17.3));
+  float shellDot = smoothFalloff(0.16, 0.03, dShell) * step(0.935, hash12(cellA + 17.3));
 
   vec2 cellB = floor(xz * 56.0 + vec2(9.2, 4.7));
   vec2 fuvB = fract(xz * 56.0 + vec2(9.2, 4.7));
   vec2 rndB = hash22(cellB);
   float dPebble = length((fuvB - (0.2 + 0.6 * rndB)) * vec2(1.25, 1.0));
-  float pebbleDot = smoothstep(0.18, 0.04, dPebble) * step(0.88, hash12(cellB + 91.7));
+  float pebbleDot = smoothFalloff(0.18, 0.04, dPebble) * step(0.88, hash12(cellB + 91.7));
 
-  // Dark coastal damp sand & seaweed/pebble wrack zone framing the frothy shoreline (matching reference photo!)
+  // Larger subtle scattered beach pebbles & shell bits near high-tide wrack zone
+  vec2 wrackCell = floor(xz * 18.0 + vec2(3.1, 7.4));
+  vec2 wrackFuv = fract(xz * 18.0 + vec2(3.1, 7.4));
+  vec2 wrackRnd = hash22(wrackCell);
+  float dWrackStone = length((wrackFuv - (0.25 + 0.5 * wrackRnd)) * vec2(1.3, 1.0));
+  float wrackBand = smoothstep(2.9, 4.1, xz.y) * smoothFalloff(5.3, 4.5, xz.y);
+  float wrackStone = smoothFalloff(0.18, 0.06, dWrackStone) * step(0.84, hash12(wrackCell + 5.1)) * wrackBand;
+
+  // Dark coastal damp sand & seaweed/pebble wrack zone framing the shoreline
   float shoreWave = sin(xz.x * 0.30 + 0.5) * 0.34 + (noise2D(vec2(xz.x * 0.55, 1.3)) - 0.5) * 0.36;
-  float highTideDark = smoothstep(3.15 + shoreWave, 4.95 + shoreWave, xz.y);
+  float highTideDark = smoothstep(3.25 + shoreWave, 4.95 + shoreWave, xz.y);
   float wrackNoise = smoothstep(0.30, 0.76, fbm2D(xz * 3.8 + vec2(9.1, 2.4)));
-  drySand = mix(drySand, vec3(0.026, 0.032, 0.048), highTideDark * (0.58 + 0.36 * wrackNoise));
+  drySand = mix(drySand, vec3(0.024, 0.030, 0.046), highTideDark * (0.56 + 0.36 * wrackNoise));
 
-  drySand = mix(drySand, vec3(0.56, 0.55, 0.54), shellDot * 0.52 * microVis);
-  drySand = mix(drySand, vec3(0.038, 0.040, 0.048), pebbleDot * 0.48 * microVis);
+  drySand = mix(drySand, vec3(0.56, 0.55, 0.53), shellDot * 0.52 * microVis);
+  drySand = mix(drySand, vec3(0.036, 0.038, 0.046), pebbleDot * 0.48 * microVis);
+  drySand = mix(drySand, vec3(0.055, 0.052, 0.056), wrackStone * 0.65);
 
   // Wet sand near shoreline turns dramatically darker & specular
   albedo = mix(drySand, drySand * 0.28, wetness);

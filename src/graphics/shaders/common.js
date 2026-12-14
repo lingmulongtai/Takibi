@@ -38,6 +38,18 @@ float saturate(float x) {
   return clamp(x, 0.0, 1.0);
 }
 
+// Strict-ordered descending smoothstep (avoids GLSL undefined behavior when edge0 > edge1)
+float smoothFalloff(float hi, float lo, float x) {
+  return 1.0 - smoothstep(lo, hi, x);
+}
+
+// Henyey-Greenstein anisotropic phase function for volumetric smoke & Mie scattering
+float phaseHG(float cosTheta, float g) {
+  float g2 = g * g;
+  float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+  return (1.0 - g2) / (4.0 * PI * pow(denom, 1.5));
+}
+
 vec3 saturate3(vec3 v) {
   return clamp(v, 0.0, 1.0);
 }

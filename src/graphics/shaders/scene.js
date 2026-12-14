@@ -134,12 +134,12 @@ float computeFireShadow(vec3 origin, vec3 lightPos, float softness, float worldD
 
     // Wood-aware distance-adaptive stepping:
     // Tight steps inside wood bounding sphere (never skips thin planks!),
-    // smoothly growing steps over open sand so 22-26 steps cleanly reaches 6.8m with ZERO popping!
+    // smoothly growing steps over open sand without discrete contour pops
     float stepLen;
     if (inWoodZone) {
-      stepLen = clamp(dStep * 0.80, 0.012, 0.080);
+      stepLen = clamp(dStep * 0.78, 0.011, 0.075);
     } else {
-      stepLen = clamp(dStep * 0.85, 0.018 + t * 0.018, 0.24 + t * 0.11);
+      stepLen = clamp(dStep * 0.80, 0.016 + t * 0.016, 0.22 + t * 0.095);
       if (checkWood && t < woodSpan.x - 0.04) {
         stepLen = min(stepLen, max(0.02, (woodSpan.x - 0.03) - t));
       }
@@ -157,11 +157,11 @@ float computeAmbientOcclusion(vec3 p, vec3 n) {
   for (int i = 1; i <= 3; i++) {
     float h = 0.025 + 0.055 * float(i);
     vec3 q = p + n * h;
-    float d = min(q.y - sandHeight(q.xz), mapWoodShadow(q));
+    float d = mapWoodShadow(q);
     occ += max(0.0, h - d) * weight;
     weight *= 0.62;
   }
-  return saturate(1.0 - occ * 2.25);
+  return saturate(1.0 - occ * 2.4);
 }
 
 void main() {
@@ -185,19 +185,21 @@ void main() {
     float tSandEnter = rayCanHitSand ? max(0.08, (SAND_MAX_HEIGHT - ro.y) / rd.y) : 1e5;
     float t = rayHitsWoodBound ? min(max(0.08, woodSpan.x), tSandEnter) : tSandEnter;
     float tPrev = t;
-    float lastD = 0.0;
 
     int maxSteps = uSceneSteps;
     for (int i = 0; i < 120; i++) {
       if (i >= maxSteps || t > tMaxSolid) break;
       vec3 p = ro + rd * t;
 
-      float d;
-      float mat = MAT_SAND;
       if (rayHitsWoodBound && t >= woodSpan.x - 0.06 && t <= woodSpan.y + 0.06) {
         vec2 h = mapSolid(p);
-        d = h.x;
-        mat = h.y;
+        if (h.x < 0.0014 * max(1.0, t * 0.45)) {
+          hitMat = h.y;
+          tHit = t;
+          break;
+        }
+        tPrev = t;
+        t += max(h.x, 0.006 * max(1.0, t * 0.3));
       } else {
         if (!rayCanHitSand) break;
         if (t < tSandEnter) {
@@ -205,61 +207,87 @@ void main() {
           t = tSandEnter;
           continue;
         }
-        // Conservative 0.54 Lipschitz factor prevents grazing footprint ridge overstepping!
-        d = (p.y - sandHeight(p.xz)) * 0.54;
+        // True ray-aligned vertical heightfield step: eliminates grazing terraced contour shells!
+        float hDiff = p.y - sandHeight(p.xz);
+        if (hDiff <= 0.0005) {
+          hitMat = MAT_SAND;
+          tHit = t;
+          break;
+        }
+        tPrev = t;
+        // Scale vertical clearance by inverse ray slope with tight near-field cap so footprint bowls never skip
+        float slopeStep = hDiff / max(-rd.y + 0.42, 0.11);
+        float maxNearStep = (t < 4.5) ? 0.036 : 0.14;
+        t += clamp(slopeStep, 0.005 * max(1.0, t * 0.25), maxNearStep);
       }
-
-      if (d < 0.0018 * max(1.0, t * 0.55)) {
-        hitMat = mat;
-        tHit = t;
-        lastD = d;
-        break;
-      }
-      tPrev = t;
-      t += max(d, 0.007 * max(1.0, t * 0.35));
     }
 
-    // Exact heightfield continuation if a grazing sand ray exhausted steps before touching:
-    // marches strictly onto the real sand surface so p is NEVER underground or floating in midair!
+    // Exact heightfield continuation if a very grazing sand ray exhausted steps before crossing zero
     if (hitMat == MAT_NONE && rayCanHitSand) {
-      float tEndSand = min(tMaxSolid, (SEA_LEVEL - 0.14 - ro.y) / rd.y);
+      float tEndSand = min(tMaxSolid, (SEA_LEVEL - 0.16 - ro.y) / rd.y);
       if (t < tEndSand) {
         float tWalk = t;
-        for (int k = 0; k < 14; k++) {
+        for (int k = 0; k < 18; k++) {
           vec3 pw = ro + rd * tWalk;
           float dw = pw.y - sandHeight(pw.xz);
-          if (dw <= 0.004) {
+          if (dw <= 0.0005) {
             hitMat = MAT_SAND;
             tHit = tWalk;
-            lastD = dw;
             break;
           }
           tPrev = tWalk;
-          tWalk += max(dw * 0.72, (tEndSand - t) * 0.085);
+          tWalk += max(dw / max(-rd.y + 0.25, 0.07), (tEndSand - t) * 0.075);
           if (tWalk > tEndSand) break;
         }
       }
     }
 
     if (hitMat != MAT_NONE) {
-      // Exact zero-crossing bracket: if ray stopped slightly above surface (lastD > 0), extend tHi!
-      float tLo = max(0.05, min(tPrev, tHit - 0.025));
-      float tHi = (lastD > 0.0) ? (tHit + max(lastD * 2.4, 0.028)) : tHit;
-      for (int r = 0; r < 5; r++) {
-        float tMid = 0.5 * (tLo + tHi);
-        vec3 pm = ro + rd * tMid;
-        float dm;
-        if (hitMat == MAT_SAND) {
-          dm = pm.y - sandHeight(pm.xz);
-        } else {
-          vec2 hm = mapWood(pm);
-          dm = hm.x;
-          if (dm < 0.0) hitMat = hm.y;
+      if (hitMat == MAT_SAND) {
+        // Guarantee a genuine sign-change bracket [tLo, tHi] using bicubic sandHeightExact()
+        float tLo = max(0.05, tPrev);
+        float tHi = tHit;
+        for (int ext = 0; ext < 4; ext++) {
+          vec3 pe = ro + rd * tHi;
+          float de = pe.y - sandHeightExact(pe.xz);
+          if (de <= 0.0) break;
+          tLo = tHi;
+          tHi += max(0.025, de / max(-rd.y, 0.035) * 1.25);
         }
-        if (dm < 0.0) tHi = tMid;
-        else tLo = tMid;
+        float dmLo = (ro + rd * tLo).y - sandHeightExact((ro + rd * tLo).xz);
+        float dmHi = (ro + rd * tHi).y - sandHeightExact((ro + rd * tHi).xz);
+        for (int r = 0; r < 6; r++) {
+          float tMid = 0.5 * (tLo + tHi);
+          vec3 pm = ro + rd * tMid;
+          float dm = pm.y - sandHeightExact(pm.xz);
+          if (dm <= 0.0) {
+            tHi = tMid;
+            dmHi = dm;
+          } else {
+            tLo = tMid;
+            dmLo = dm;
+          }
+        }
+        // Final sub-texel linear secant interpolation removes all residual step quantization!
+        float denom = dmLo - dmHi;
+        float frac = (abs(denom) > 1e-6) ? clamp(dmLo / denom, 0.0, 1.0) : 0.5;
+        tHit = mix(tLo, tHi, frac);
+      } else {
+        float tLo = max(0.05, min(tPrev, tHit - 0.022));
+        float tHi = tHit + 0.024;
+        for (int r = 0; r < 5; r++) {
+          float tMid = 0.5 * (tLo + tHi);
+          vec3 pm = ro + rd * tMid;
+          vec2 hm = mapWood(pm);
+          if (hm.x < 0.0) {
+            tHi = tMid;
+            hitMat = hm.y;
+          } else {
+            tLo = tMid;
+          }
+        }
+        tHit = 0.5 * (tLo + tHi);
       }
-      tHit = 0.5 * (tLo + tHi);
     }
   }
 
@@ -279,25 +307,27 @@ void main() {
   }
 
   vec3 v = -rd;
-  vec3 fireMainPos = vec3(0.01, 0.36, -0.02);
+  vec3 fireMainPos = vec3(0.01, 0.41, -0.02);
+  vec3 fireUpperPos = vec3(0.0, 0.64, -0.01);
   vec3 fireGapPos = vec3(-0.02, 0.14, -0.10);
-  vec3 fireBranchPos = vec3(0.38, 0.18, -0.10);
+  vec3 fireBranchPos = vec3(0.28, 0.20, -0.08);
 
-  vec3 fireMainCol = vec3(1.0, 0.30, 0.038) * (8.2 * uFireGain);
+  vec3 fireMainCol = vec3(1.0, 0.30, 0.038) * (7.2 * uFireGain);
+  vec3 fireUpperCol = vec3(1.0, 0.34, 0.045) * (2.6 * uFireGain);
   vec3 fireGapCol = vec3(1.0, 0.24, 0.028) * (3.2 * uFireGain);
-  vec3 fireBranchCol = vec3(1.0, 0.32, 0.045) * (2.0 * uFireGain);
+  vec3 fireBranchCol = vec3(1.0, 0.32, 0.045) * (1.2 * uFireGain);
 
   vec3 skyAmbLeft = vec3(0.095, 0.155, 0.34) * uSkyExposure * uAmbientBoost;
   vec3 skyAmbRight = mix(vec3(0.18, 0.24, 0.40), vec3(0.34, 0.27, 0.34), uSunsetStrength * 0.45) * uSkyExposure * uAmbientBoost;
   vec3 skyAmbAvg = 0.5 * (skyAmbLeft + skyAmbRight);
 
   if (hitMat == MAT_SAND) {
-    // Guarantee p sits strictly on the geometric heightfield so shadow rays never launch underground!
-    float exactSandY = sandHeight(p.xz);
+    // Guarantee p sits strictly on the bicubic geometric heightfield so shadow rays never launch underground!
+    float exactSandY = sandHeightExact(p.xz);
     p.y = max(p.y, exactSandY);
 
-    vec4 macroField = sampleSandField(p.xz);
-    vec3 macroN = normalize(vec3(-macroField.g * 1.18, 1.0, -macroField.b * 1.18));
+    vec4 macroField = sampleSandField(p.xz, tHit);
+    vec3 macroN = normalize(vec3(-macroField.g * 1.15, 1.0, -macroField.b * 1.15));
 
     float sandAO = 0.75;
     float sparkle = 0.0;
@@ -310,10 +340,15 @@ void main() {
     float specMask;
     evaluateSandAlbedo(p.xz, tHit, wetness, albedo, specMask);
 
-    float woodAO = (dot(p.xz, p.xz) < 1.32) ? computeAmbientOcclusion(p, macroN) : 1.0;
-    float combinedAO = saturate(sandAO * (0.42 + 0.58 * woodAO));
+    float woodAO = 1.0;
+    float rSand = length(p.xz);
+    if (rSand < 1.35) {
+      float rawWoodAO = computeAmbientOcclusion(p, macroN);
+      woodAO = mix(rawWoodAO, 1.0, smoothstep(0.65, 1.35, rSand));
+    }
+    float combinedAO = saturate(sandAO * (0.48 + 0.52 * woodAO));
 
-    // 1. Static Twilight Sky Hemisphere Lighting
+    // 1. Static Twilight Sky Hemisphere Lighting + Grazing Asperity Sand Scatter
     float skyHem = saturate(n.y * 0.5 + 0.5);
     float rightNormalBias = saturate(n.x * 0.5 + 0.5);
     vec3 skyLight = mix(skyAmbLeft, skyAmbRight, rightNormalBias * 0.65 + smoothstep(-2.0, 2.5, p.x) * 0.35);
@@ -324,11 +359,16 @@ void main() {
     float skyKeyDiff = orenNayarDiffuse(n, skyKeyDir, v, 0.92);
     ambTerm += albedo * skyAmbRight * skyKeyDiff * 0.45 * combinedAO;
 
+    // Fine dust/asperity grazing scatter on dry sand grains
+    float ndvSand = max(dot(n, v), 0.0);
+    float asperity = pow(1.0 - ndvSand, 3.0) * (1.0 - wetness);
+    ambTerm += albedo * skyLight * asperity * 0.24 * combinedAO;
+
     // Wet shoreline sky sheen baked smoothly into base
     if (wetness > 0.01) {
       vec3 refl = reflect(rd, mix(n, vec3(0.0, 1.0, 0.0), 0.78));
       refl.y = max(refl.y, 0.01);
-      float wetFres = (0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 4.2)) * wetness;
+      float wetFres = (0.04 + 0.96 * pow(1.0 - ndvSand, 4.2)) * wetness;
       ambTerm = mix(ambTerm, evaluateSky(normalize(refl), 0.0) * 0.55, wetFres * 0.48);
     }
 
@@ -342,25 +382,39 @@ void main() {
     float attenMain = 1.0 / (0.24 + dMain * dMain * 1.15 + dMain * dMain * dMain * 0.18);
 
     // Smooth geometric normal shadow origin prevents micro-grain self-shadowing AND eliminates
-    // the backfacing wrap-light jump glitch where diffMain <= 0.002 previously left shMain = 1.0!
-    vec3 shadowOrigin = p + macroN * 0.015 + vec3(0.0, 0.008, 0.0);
-    // Camera-invariant smooth world-space dither breaks up any step aliasing without crawling on mouse move
-    float worldDither = noise2D(p.xz * 26.0 + vec2(3.7, 9.1));
+    // grazing step-0 glitches on sand berms
+    vec3 shadowOrigin = p + macroN * 0.016 + vec3(0.0, 0.008, 0.0);
+    float worldDither = textureLod(uBlueNoiseTex, fract(p.xz * 3.1), 0.0).r;
     float macroFacing = dot(macroN, lMain);
-    float shMain = 0.0;
-    if (dMain < 6.8 && macroFacing > -0.24) {
-      shMain = computeFireShadow(shadowOrigin + lMain * 0.014, fireMainPos, 8.0, worldDither);
-    } else if (dMain >= 6.8) {
-      shMain = 1.0;
+    float shMain = 1.0;
+    if (dMain < 7.2) {
+      float tracedSh = (macroFacing > -0.24)
+        ? computeFireShadow(shadowOrigin + lMain * 0.014, fireMainPos, 4.2, worldDither)
+        : 0.0;
+      float farFade = smoothstep(5.6, 7.2, dMain);
+      shMain = mix(tracedSh, 1.0, farFade);
     }
     fireAccum += albedo * fireMainCol * diffMain * attenMain * shMain;
 
+    // Upper volumetric flame tongue light (prevents harsh teepee roof shadow ring at r ~ 1.2m!)
+    vec3 toUpper = fireUpperPos - p;
+    float dUpper = length(toUpper);
+    vec3 lUpper = toUpper / max(dUpper, 0.001);
+    float diffUpper = orenNayarDiffuse(n, lUpper, v, 0.94);
+    float attenUpper = 1.0 / (0.28 + dUpper * dUpper * 1.05 + dUpper * dUpper * dUpper * 0.16);
+    float shUpper = (dUpper < 6.8 && dot(macroN, lUpper) > -0.22)
+      ? computeFireShadow(shadowOrigin + lUpper * 0.014, fireUpperPos, 3.2, fract(worldDither + 0.37))
+      : 1.0;
+    fireAccum += albedo * fireUpperCol * diffUpper * attenUpper * mix(shUpper, 1.0, 0.25);
+
     float wrapMain = saturate((dot(n, lMain) + 0.22) / 1.22);
-    fireAccum += albedo * vec3(1.0, 0.22, 0.025) * wrapMain * attenMain * (0.09 + 0.26 * shMain) * uFireGain;
+    fireAccum += albedo * vec3(1.0, 0.22, 0.025) * wrapMain * attenMain * (0.08 + 0.26 * max(shMain, shUpper * 0.7)) * uFireGain;
+    // Grazing quartz grain asperity catch from warm campfire light
+    fireAccum += albedo * fireMainCol * asperity * attenMain * (0.14 + 0.35 * max(shMain, shUpper * 0.7));
 
     vec3 hMain = normalize(lMain + v);
-    float grainSpec = pow(max(dot(n, hMain), 0.0), 22.0) * sparkle * shMain * attenMain;
-    fireAccum += fireMainCol * grainSpec * 0.36;
+    float grainSpec = pow(max(dot(n, hMain), 0.0), 26.0) * sparkle * max(shMain, shUpper * 0.7) * attenMain;
+    fireAccum += fireMainCol * grainSpec * 0.42;
 
     vec3 toGap = fireGapPos - p;
     float dGap = length(toGap);
