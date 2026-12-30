@@ -200,3 +200,24 @@ vec3 blackbodyColor(float tempK) {
   return col;
 }
 `;
+
+export const CAMERA_SHARED_GLSL = /* glsl */ `
+// Shared camera orthonormal basis (matches SparkSystem and both Bake & Live passes!)
+uniform float uFocal;
+void getCameraBasis(vec2 camOffset, out vec3 ro, out vec3 right, out vec3 up, out vec3 fwd, out float focal) {
+  ro = vec3(
+    camOffset.x * 0.14,
+    0.72 + camOffset.y * 0.055,
+    -2.06
+  );
+  vec3 target = vec3(
+    camOffset.x * 0.035,
+    0.345 + camOffset.y * 0.025,
+    0.35
+  );
+  fwd = normalize(target - ro);
+  right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+  up = cross(fwd, right);
+  focal = uFocal;
+}
+`;

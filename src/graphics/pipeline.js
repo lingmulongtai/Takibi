@@ -37,11 +37,12 @@ function cross3(a, b) {
 
 /**
  * Multi-pass HDR WebGL2 render pipeline:
- * 1. Main raymarched HDR scene + volumetric fire (RGBA16F, RGB radiance + A depth)
+ * 1. Opaque HDR scene (RGBA16F, RGB radiance + A depth)
  * 2. Depth-occluded 3D instanced spark & ember streaks (RGBA16F)
- * 3. Soft-knee bright-pass with Karis weighting
- * 4. 5-level Jimenez downsample & tent upsample bloom + warm photographic halation
- * 5. Final AgX tonemap, lens dispersion, vignette, and fine sensor grain composite
+ * 3. Focus pass with foreground fire, smoke and sparks
+ * 4. Soft-knee bright-pass with Karis weighting
+ * 5. 5-level Jimenez downsample & tent upsample bloom + warm photographic halation
+ * 6. Final AgX tonemap, lens dispersion, vignette, and fine sensor grain composite
  */
 export class TakibiPipeline {
   constructor(canvas, qualityPreset, moodPreset) {
@@ -304,7 +305,7 @@ export class TakibiPipeline {
     this.fireSim.step(dt, stoke, windGust);
     this.sparks.update(dt, time, stoke, windGust);
 
-    // --- PASS 1: Ultra-Fast Live Scene Pass (Cached G-Buffer + Live 3D Ocean + Live Navier-Stokes Fire!) ---
+    // --- PASS 1: Opaque Scene (Cached G-Buffer + Live 3D Ocean) ---
     const sceneProg = this.programs.scene;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.scene.framebuffer);
     gl.viewport(0, 0, rw, rh);
@@ -314,10 +315,6 @@ export class TakibiPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.textures.noise);
     gl.uniform1i(sceneProg.uniform('uNoiseTex'), 0);
 
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.textures.blueNoise);
-    gl.uniform1i(sceneProg.uniform('uBlueNoiseTex'), 1);
-
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.targets.gBuffer.textures[0]);
     gl.uniform1i(sceneProg.uniform('uGBaseTex'), 2);
@@ -326,13 +323,8 @@ export class TakibiPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.targets.gBuffer.textures[1]);
     gl.uniform1i(sceneProg.uniform('uGFireTex'), 3);
 
-    gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, this.fireSim.texture);
-    gl.uniform1i(sceneProg.uniform('uFireSimTex'), 4);
-
     gl.uniform2f(sceneProg.uniform('uResolution'), rw, rh);
     gl.uniform1f(sceneProg.uniform('uTime'), time);
-    gl.uniform1f(sceneProg.uniform('uFrameIndex'), this.frameIndex);
     gl.uniform1f(sceneProg.uniform('uFocal'), this.focal);
     gl.uniform2f(sceneProg.uniform('uCameraOffset'), cameraOffset.x, cameraOffset.y);
     gl.uniform1f(sceneProg.uniform('uFireFlicker'), fireFlicker);
@@ -340,10 +332,8 @@ export class TakibiPipeline {
     gl.uniform1f(sceneProg.uniform('uWindGust'), windGust);
     gl.uniform1f(sceneProg.uniform('uSkyExposure'), this.mood.skyExposure);
     gl.uniform1f(sceneProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
-    gl.uniform1f(sceneProg.uniform('uAmbientBoost'), this.mood.ambientBoost);
     gl.uniform1f(sceneProg.uniform('uFireGain'), this.mood.fireGain);
     gl.uniform1f(sceneProg.uniform('uStarVisibility'), this.mood.starVisibility);
-    gl.uniform1i(sceneProg.uniform('uFireSteps'), this.quality.fireSteps);
 
     this._drawFullscreen();
 
@@ -355,7 +345,7 @@ export class TakibiPipeline {
     const cam = this._computeCamera(cameraOffset);
     this.sparks.render(cam, this.targets.scene.texture, rw, rh, this.mood.fireGain);
 
-    // --- PASS 2.5: Bilateral Optical Depth-of-Field (DoF) Pass (merges scene + sparks HDR) ---
+    // --- PASS 2.5: Focus opaque scene, then integrate fire, smoke and sparks ---
     const dofProg = this.programs.dof;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.dof.framebuffer);
     gl.viewport(0, 0, rw, rh);
@@ -369,7 +359,30 @@ export class TakibiPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.targets.sparks.texture);
     gl.uniform1i(dofProg.uniform('uSparksTex'), 1);
 
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures.noise);
+    gl.uniform1i(dofProg.uniform('uNoiseTex'), 2);
+
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures.blueNoise);
+    gl.uniform1i(dofProg.uniform('uBlueNoiseTex'), 3);
+
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.fireSim.texture);
+    gl.uniform1i(dofProg.uniform('uFireSimTex'), 4);
+
     gl.uniform2f(dofProg.uniform('uResolution'), rw, rh);
+    gl.uniform1f(dofProg.uniform('uTime'), time);
+    gl.uniform1f(dofProg.uniform('uFrameIndex'), this.frameIndex);
+    gl.uniform1f(dofProg.uniform('uFocal'), this.focal);
+    gl.uniform2f(dofProg.uniform('uCameraOffset'), cameraOffset.x, cameraOffset.y);
+    gl.uniform1f(dofProg.uniform('uFireFlicker'), fireFlicker);
+    gl.uniform1f(dofProg.uniform('uStoke'), stoke);
+    gl.uniform1f(dofProg.uniform('uSkyExposure'), this.mood.skyExposure);
+    gl.uniform1f(dofProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
+    gl.uniform1f(dofProg.uniform('uAmbientBoost'), this.mood.ambientBoost);
+    gl.uniform1f(dofProg.uniform('uFireGain'), this.mood.fireGain);
+    gl.uniform1i(dofProg.uniform('uFireSteps'), this.quality.fireSteps);
     gl.uniform2f(dofProg.uniform('uTexelSize'), 1 / rw, 1 / rh);
     gl.uniform1i(dofProg.uniform('uDofTaps'), this.quality.dofTaps ?? 8);
     this._drawFullscreen();

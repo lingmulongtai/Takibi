@@ -1,3 +1,6 @@
+import { COMMON_GLSL, CAMERA_SHARED_GLSL } from './common.js';
+import { FIRE_GLSL } from './fire.js';
+
 /**
  * HDR Photographic Post-Processing Shaders:
  * 1. Bilateral Depth-of-Field (DoF) Vogel-disk optical pass merging scene + sparks HDR buffers
@@ -19,6 +22,19 @@ uniform sampler2D uSparksTex;
 uniform vec2 uResolution;
 uniform vec2 uTexelSize;
 uniform int uDofTaps;
+uniform sampler2D uNoiseTex;
+uniform sampler2D uBlueNoiseTex;
+uniform vec2 uCameraOffset;
+uniform float uTime;
+uniform float uFrameIndex;
+uniform float uFireFlicker;
+uniform float uSkyExposure;
+uniform float uSunsetStrength;
+uniform float uAmbientBoost;
+
+${COMMON_GLSL}
+${CAMERA_SHARED_GLSL}
+${FIRE_GLSL}
 
 const float GOLDEN_ANGLE = 2.39996323;
 
@@ -27,34 +43,13 @@ float computeCoC(float d) {
   return 4.8 * smoothstep(0.12, 0.96, abs(1.0 - 2.08 / max(d, 0.1)));
 }
 
-vec3 sampleHdr(vec2 uv, out float depth) {
-  vec4 s = textureLod(uSceneTex, uv, 0.0);
-  // The depth buffer holds the surface behind a translucent flame. Keep
-  // incandescent foreground samples in focus even against distant water.
-  float flame = smoothstep(1.15, 1.75, s.r - s.b);
-  depth = mix(s.a, 2.08, flame);
-  return s.rgb;
-}
-
-void main() {
-  // SparkSystem already applies a circle of confusion using particle depth.
-  vec3 sparks = textureLod(uSparksTex, vUv, 0.0).rgb;
-  float centerDepth;
-  vec3 centerCol = sampleHdr(vUv, centerDepth);
-
-  if (uDofTaps <= 0) {
-    fragColor = vec4(centerCol + sparks, 1.0);
-    return;
-  }
-
+vec3 focusScene(vec3 centerCol, float centerDepth) {
+  if (uDofTaps <= 0) return centerCol;
   float resScale = clamp(uResolution.y / 1080.0, 0.65, 1.6);
   float centerCoC = computeCoC(centerDepth) * resScale;
 
   // Skip the gather inside the focal plane.
-  if (centerCoC < 0.55) {
-    fragColor = vec4(centerCol + sparks, 1.0);
-    return;
-  }
+  if (centerCoC < 0.55) return centerCol;
 
   vec3 accum = centerCol;
   float weightSum = 1.0;
@@ -67,8 +62,8 @@ void main() {
     vec2 offset = vec2(cos(theta), sin(theta)) * (rNorm * centerCoC) * uTexelSize;
     vec2 uv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
 
-    float sDepth;
-    vec3 sCol = sampleHdr(uv, sDepth);
+    vec4 neighbor = textureLod(uSceneTex, uv, 0.0);
+    float sDepth = neighbor.a;
     float sCoC = computeCoC(sDepth) * resScale;
 
     // Bilateral depth & CoC weighting prevents sharp focal objects (fire/charred wood) from bleeding onto far sky!
@@ -77,11 +72,52 @@ void main() {
     float depthProximity = exp(-abs(sDepth - centerDepth) * 0.25);
     float w = mix(max(cocOverlap, depthProximity * 0.45), max(cocOverlap, 0.72), isBackground);
 
-    accum += sCol * w;
+    accum += neighbor.rgb * w;
     weightSum += w;
   }
 
-  fragColor = vec4(accum / weightSum + sparks, 1.0);
+  return accum / weightSum;
+}
+
+void main() {
+  // Focus the opaque background before the transparent flame is added.
+  // Use its original depth for occlusion even when DoF is disabled.
+  vec4 scene = textureLod(uSceneTex, vUv, 0.0);
+  vec3 color = focusScene(scene.rgb, scene.a);
+  vec2 fragCoord = vUv * uResolution;
+  vec2 ndc = (fragCoord * 2.0 - uResolution) / uResolution.y;
+  vec3 ro, camRight, camUp, camFwd;
+  float focal;
+  getCameraBasis(uCameraOffset, ro, camRight, camUp, camFwd, focal);
+  vec3 rd = normalize(camRight * ndc.x + camUp * ndc.y + camFwd * focal);
+  float flk = uFireFlicker * (1.0 + uStoke * 0.35);
+
+  // Spatiotemporal blue-noise jitter for silky-smooth volumetric fire
+  vec2 bnUv = fract((fragCoord + vec2(37.0, 73.0) * mod(uFrameIndex, 64.0)) / 128.0);
+  float jitter = fract(textureLod(uBlueNoiseTex, bnUv, 0.0).r + 0.61803398875 * mod(uFrameIndex, 64.0));
+
+  vec3 skyAmbLeft = vec3(0.095, 0.155, 0.34) * uSkyExposure * uAmbientBoost;
+  vec3 skyAmbRight = mix(vec3(0.18, 0.24, 0.40), vec3(0.34, 0.27, 0.34), uSunsetStrength * 0.45) * uSkyExposure * uAmbientBoost;
+  vec3 skyAmbAvg = 0.5 * (skyAmbLeft + skyAmbRight);
+
+  // Integrate live 3D Navier-Stokes volumetric fire & backlit wood smoke strictly inside tight AABB
+  integrateVolumetricFire(
+    ro,
+    rd,
+    scene.a,
+    uTime,
+    jitter,
+    uStoke,
+    flk,
+    skyAmbAvg,
+    uSunsetStrength,
+    uSkyExposure,
+    color
+  );
+
+  // SparkSystem applies its own depth-dependent circle of confusion.
+  vec3 sparks = textureLod(uSparksTex, vUv, 0.0).rgb;
+  fragColor = vec4(color + sparks, 1.0);
 }
 `;
 

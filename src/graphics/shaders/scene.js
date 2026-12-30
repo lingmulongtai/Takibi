@@ -1,29 +1,7 @@
-import { COMMON_GLSL } from './common.js';
+import { COMMON_GLSL, CAMERA_SHARED_GLSL } from './common.js';
 import { SKY_OCEAN_GLSL } from './sky-ocean.js';
 import { SAND_GLSL } from './sand.js';
 import { WOOD_GLSL } from './wood.js';
-import { FIRE_GLSL } from './fire.js';
-
-const CAMERA_SHARED_GLSL = /* glsl */ `
-// Shared camera orthonormal basis (matches SparkSystem and both Bake & Live passes!)
-uniform float uFocal;
-void getCameraBasis(vec2 camOffset, out vec3 ro, out vec3 right, out vec3 up, out vec3 fwd, out float focal) {
-  ro = vec3(
-    camOffset.x * 0.14,
-    0.72 + camOffset.y * 0.055,
-    -2.06
-  );
-  vec3 target = vec3(
-    camOffset.x * 0.035,
-    0.345 + camOffset.y * 0.025,
-    0.35
-  );
-  fwd = normalize(target - ro);
-  right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
-  up = cross(fwd, right);
-  focal = uFocal;
-}
-`;
 
 /**
  * PASS 0 (ON-DEMAND STATIC G-BUFFER BAKE — MRT):
@@ -625,7 +603,6 @@ void main() {
  * - Live pulsing charcoal bed & glowing ember cracks
  * - Live frothy shoreline surf swash & true 3D raymarched breaking twilight ocean waves (~13% of screen)
  * - Live twilight sky clouds, stars & subtle convective heat haze
- * - Live 3D depth-occluded Navier-Stokes volumetric fire (~8% of screen via tight AABB!)
  */
 export const SCENE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
@@ -635,21 +612,19 @@ layout(location = 0) out vec4 fragColor;
 
 uniform vec2 uResolution;
 uniform float uTime;
-uniform float uFrameIndex;
 uniform vec2 uCameraOffset;
 uniform float uFireFlicker;
 
 uniform sampler2D uNoiseTex;
-uniform sampler2D uBlueNoiseTex;
 uniform sampler2D uGBaseTex;
 uniform sampler2D uGFireTex;
 
 ${COMMON_GLSL}
 ${SKY_OCEAN_GLSL}
-${FIRE_GLSL}
 ${CAMERA_SHARED_GLSL}
 
-uniform float uAmbientBoost;
+uniform float uStoke;
+uniform float uFireGain;
 uniform float uWindGust;
 
 void main() {
@@ -665,10 +640,6 @@ void main() {
   vec4 gFire = textureLod(uGFireTex, vUv, 0.0);
   float sceneDepth = gBase.a;
 
-  // Spatiotemporal blue-noise jitter for silky-smooth volumetric fire
-  vec2 bnUv = fract((fragCoord + vec2(37.0, 73.0) * mod(uFrameIndex, 64.0)) / 128.0);
-  float jitter = fract(textureLod(uBlueNoiseTex, bnUv, 0.0).r + 0.61803398875 * mod(uFrameIndex, 64.0));
-
   float flk = uFireFlicker * (1.0 + uStoke * 0.35);
   vec3 fireMainPos = vec3(
     0.01 + sin(uTime * 6.3) * 0.022,
@@ -676,10 +647,6 @@ void main() {
     -0.02 + cos(uTime * 5.7) * 0.018
   );
   vec3 fireMainCol = vec3(1.0, 0.30, 0.038) * (8.2 * flk * uFireGain);
-
-  vec3 skyAmbLeft = vec3(0.095, 0.155, 0.34) * uSkyExposure * uAmbientBoost;
-  vec3 skyAmbRight = mix(vec3(0.18, 0.24, 0.40), vec3(0.34, 0.27, 0.34), uSunsetStrength * 0.45) * uSkyExposure * uAmbientBoost;
-  vec3 skyAmbAvg = 0.5 * (skyAmbLeft + skyAmbRight);
 
   vec3 color = vec3(0.0);
 
@@ -778,21 +745,6 @@ void main() {
       color = evaluateSky(bgRd, uTime);
     }
   }
-
-  // Integrate live 3D Navier-Stokes volumetric fire & backlit wood smoke strictly inside tight AABB
-  integrateVolumetricFire(
-    ro,
-    rd,
-    sceneDepth,
-    uTime,
-    jitter,
-    uStoke,
-    flk,
-    skyAmbAvg,
-    uSunsetStrength,
-    uSkyExposure,
-    color
-  );
 
   fragColor = vec4(max(color, vec3(0.0)), sceneDepth);
 }
