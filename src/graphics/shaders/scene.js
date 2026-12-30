@@ -490,16 +490,12 @@ void main() {
 
   // Sample in the closest log's bowed local frame. Branches outside
   // those surfaces use an isotropic bark pattern instead.
-  vec3 q;
+  vec4 q;
   float logDist = mapLogs(p, true, q);
-  bool bark = logDist > 0.005;
-  vec3 fibre = bark ? p * 58.0 : q * vec3(115.0, 7.5, 115.0);
-  float grooves = fbm3DFast(fibre);
-  float fine = noise3D(fibre * 2.45);
-  float split = smoothFalloff(0.37, 0.19, grooves);
-  float roughness = saturate(0.54 + 1.25 * (grooves - 0.5) + 0.42 * (fine - 0.5));
-  vec3 driftwoodAlbedo = mix(vec3(0.019, 0.012, 0.009), vec3(0.22, 0.145, 0.084), roughness);
-  driftwoodAlbedo *= (1.0 - split * 0.82) * (bark ? 0.58 : 1.0);
+  bool branch = logDist > 0.005;
+  float split, fine;
+  float bark = branch ? 1.0 : smoothstep(-0.012, 0.021, q.z);
+  vec3 driftwoodAlbedo = timber(branch ? p : q.xyz, branch ? 9.3 : q.w, bark, split, fine);
 
   vec3 toCore = normalize(fireMainPos - p);
   float facingFire = saturate(dot(n, toCore));
@@ -520,7 +516,9 @@ void main() {
   vec2 charCell = (charMask > 0.12) ? charCellPattern(p) : vec2(1.0, 0.0);
   float charScaleFace = smoothstep(0.04, 0.22, charCell.x);
   float charFissure = smoothFalloff(0.095, 0.009, charCell.x);
-  float ashCrust = charMask * smoothstep(0.36, 0.76, charPatch) * charScaleFace * (0.12 + 0.45 * fine);
+  float ashFlakes = noise3D(p * 168.0);
+  float ashRidge = charScaleFace * smoothstep(0.27, 0.85, ashFlakes + charPatch * 0.22);
+  float ashCrust = charMask * smoothstep(0.36, 0.76, charPatch) * ashRidge * (0.26 + 0.66 * fine);
 
   // 4-phase wood combustion palette: Driftwood -> Heat-toasted Umber -> Velvet Black Char -> Pale Ash Crust
   vec3 toastedWood = mix(driftwoodAlbedo, vec3(0.024, 0.014, 0.010), toastHeat * 0.78);
@@ -585,7 +583,7 @@ void main() {
   float burnHeat = saturate(innerFireExposure + upperStickEdge + rightBranchBurn * 0.48);
   float exposedChar = scorch * smoothstep(0.39, 0.70, crackPattern) * (1.0 - ashCrust);
   float woodEmber = max(fineCrack * burnHeat, (charFissure + 0.25 * split) * exposedChar);
-  woodEmber *= 0.28 + 0.52 * fine;
+  woodEmber *= 0.17 + 0.62 * fine;
   float contact = smoothstep(0.0, 0.06, p.y - sandHeight(p.xz));
   woodAmb *= mix(0.22, 1.0, contact);
   woodFire *= mix(0.28, 1.0, contact);

@@ -9,7 +9,7 @@ const branchArgs = BRANCHES.map(({base, tip, radii, bend, seed}) =>
  * The shadow pass shares the log layout but skips surface displacement.
  */
 
-export const WOOD_GLSL = /* glsl */ `
+export const TIMBER_GLSL = /* glsl */ `
 // Domain-warped 3D cellular fissure pattern for irregular alligator-char (ワニ皮炭化) scales
 vec2 charCellPattern(vec3 p) {
   vec3 warp = vec3(
@@ -47,6 +47,36 @@ vec2 charCellPattern(vec3 p) {
   float edge = sqrt(d2) - sqrt(d1);
   return vec2(edge, sqrt(d1));
 }
+
+// The fibres curve around a knot in the local frame. A radial growth
+// pattern exposes rings on the end grain and streaks along split faces.
+vec3 timber(vec3 q, float seed, float bark, out float split, out float fine) {
+  vec2 knot = vec2(0.014 * sin(seed * 12.0), 0.11 * cos(seed * 3.3));
+  vec2 delta = (q.xy - knot) * vec2(1.0, 0.57);
+  float distanceToKnot = length(delta);
+  float weight = exp(-distanceToKnot * 63.0);
+  q.x += delta.x * weight * 3.4;
+  q.z += weight * 0.008;
+  float warp = noise3D(q * vec3(33.0, 5.0, 33.0) + seed);
+  q.xz += (warp - 0.5) * vec2(0.007, 0.004);
+  vec3 fibre = q * vec3(135.0, 10.0, 135.0) + seed;
+  float ridges = fbm3DFast(fibre);
+  float rings = length(q.xz + vec2(0.019, 0.052)) * 940.0 + ridges * 2.8;
+  float latewood = smoothstep(0.2, 0.96, sin(rings));
+  fine = noise3D(fibre * vec3(2.7, 4.9, 2.7));
+  float flake = fbm3DFast(q * vec3(76.0, 39.0, 76.0) + seed);
+  float furrow = smoothFalloff(0.41, 0.24, 0.72 * ridges + 0.28 * flake);
+  split = saturate(furrow + smoothFalloff(0.010, 0.004, distanceToKnot));
+  float fibreTint = saturate(0.53 + 1.12 * (ridges - 0.5) + 0.5 * (fine - 0.5) - latewood * 0.24);
+  vec3 heart = mix(vec3(0.048, 0.022, 0.009), vec3(0.35, 0.222, 0.112), fibreTint);
+  vec3 crust = mix(vec3(0.018, 0.012, 0.010), vec3(0.175, 0.123, 0.088),
+                   smoothstep(0.25, 0.76, flake * 0.68 + fibreTint * 0.32));
+  return mix(heart, crust, bark) * (1.0 - 0.91 * split);
+}
+`;
+
+export const WOOD_GLSL = /* glsl */ `
+${TIMBER_GLSL}
 
 struct LogPiece {
   vec3 base;
@@ -88,7 +118,7 @@ vec3 evalPlankLocal(
   return loc;
 }
 
-float mapLogs(vec3 p, bool detailed, out vec3 grainPos) {
+float mapLogs(vec3 p, bool detailed, out vec4 grainPos) {
   float nearest = 1e5;
   for (int i = 0; i < ${LOGS.length}; i++) {
     LogPiece logPiece = LOGS[i];
@@ -105,13 +135,16 @@ float mapLogs(vec3 p, bool detailed, out vec3 grainPos) {
       vec2 fibre = vec2(q.x + 0.47 * q.z, q.y);
       float split = noise2D(fibre * vec2(117.0, 5.5) + seed);
       float flake = noise3D(q * vec3(69.0, 12.0, 69.0) + seed);
-      side += (split - 0.5) * 0.006 + (flake - 0.5) * 0.009;
+      float bark = smoothstep(-0.01, 0.02, q.z);
+      float scale = noise3D(q * vec3(113.0, 42.0, 113.0) + seed);
+      side += (split - 0.5) * 0.006 + (flake - 0.5) * 0.010;
+      side += bark * ((scale - 0.5) * 0.004 + smoothFalloff(0.40, 0.22, flake) * 0.004);
       cap += (split - 0.5) * 0.027 + q.x * sin(seed * 4.0) * 0.31;
       d = max(side, cap);
     }
     if (d < nearest) {
       nearest = d;
-      grainPos = q + vec3(seed, 0.0, seed * 0.37);
+      grainPos = vec4(q, seed);
     }
   }
   return nearest;
@@ -171,7 +204,7 @@ float woodBoundDist(vec3 p) {
 
 // The larger pieces cast shadows. Ignore small twigs inside the light source.
 float mapWoodShadow(vec3 p) {
-  vec3 grainPos;
+  vec4 grainPos;
   float d = mapLogs(p, false, grainPos);
   ${branchArgs.slice(0, 2).map(args => `d = min(d, sdBranchSimple(p, ${args}));`).join('\n  ')}
   vec3 coalCenter = p - vec3(0.0, 0.001, -0.038);
@@ -189,7 +222,7 @@ vec2 mapWood(vec3 p) {
     return vec2(bound + 0.08, MAT_WOOD);
   }
 
-  vec3 grainPos;
+  vec4 grainPos;
   float dWood = mapLogs(p, true, grainPos);
 
   ${branchArgs.map(args => `dWood = min(dWood, sdGnarledBranch(p, ${args}));`).join('\n  ')}
