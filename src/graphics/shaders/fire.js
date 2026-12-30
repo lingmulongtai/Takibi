@@ -79,14 +79,14 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   // A rising, sheared coordinate field bends the simulated fronts. Keep
   // adjacent depth slices correlated so folds survive line-of-sight integration.
   float lift = smoothstep(0.12, 0.68, p.y);
-  vec3 flow = p * vec3(10.5, 4.8, 2.1) - vec3(0.0, time * 4.5, 0.0);
+  vec3 flow = p * vec3(9.8, 4.8, 1.6) - vec3(0.0, time * 4.5, 0.0);
   float roll = noise3D(flow) - 0.5;
   float eddy = noise3D(flow * 2.23 + vec3(roll * 1.55, 0.0, 7.3)) - 0.5;
   float shred = noise3D(flow * 4.6 + vec3(eddy * 1.8, roll, 3.2)) - 0.5;
   float curl = roll * 0.115 + eddy * 0.059 + shred * 0.018;
   float simY = min(p.y - (eddy * 0.082 + roll * 0.046) * lift, FIRE_SIM_MAX.y - 0.018);
   float aboveSim = smoothstep(FIRE_SIM_MAX.y - 0.08, FIRE_BOX_MAX.y, p.y);
-  float x = p.x + curl * (0.32 + lift) + dXZ.y * 0.19;
+  float x = p.x + curl * (0.40 + lift) + dXZ.y * 0.095;
   vec4 simA = textureLod(uFireSimTex, (vec2(x, simY) - FIRE_SIM_MIN) * FIRE_SIM_INV, 0.0);
   vec2 crossSection = vec2(dXZ.y * 0.95 - x * 0.31, simY - 0.025 + dXZ.y * 0.20);
   vec4 simB = textureLod(uFireSimTex, (crossSection - FIRE_SIM_MIN) * FIRE_SIM_INV, 0.0);
@@ -103,21 +103,22 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   float mixture = simA.g * (0.74 + 0.26 * saturate(simB.g)) + simA.a * 0.10;
   // Fold and stretch the fuel jets as they rise. A shared vertical noise
   // field keeps the smaller strands moving with their parent tongue.
-  vec2 jet = vec2(x * 24.0, p.y * 6.7 - time * 6.2);
+  vec2 jet = vec2((p.x + curl * 0.61) * 30.0, p.y * 7.2 - time * 6.5);
   float strand = noise2D(jet + vec2(eddy * 1.8, roll)) - 0.5;
   float filament = noise2D(jet * 2.45 + vec2(strand * 1.4, eddy)) - 0.5;
-  float folds = 0.58 * strand + 0.30 * eddy + 0.18 * filament;
-  float front = (mixture + folds * (0.50 + lift) + 0.09 * stoke) * flank * depthMask
-    - (0.34 + 0.16 * height);
+  float folds = 0.83 * strand + 0.37 * eddy + 0.29 * filament;
+  float front = (mixture + folds * (0.84 + lift) + 0.09 * stoke) * flank * depthMask
+    - (0.40 + 0.14 * height);
   float sheet = smoothFalloff(0.18, 0.0, abs(front - 0.105));
   float shoulder = smoothstep(-0.038, 0.10, front);
   float body = smoothstep(0.08, 0.65, front);
-  float flameDensity = shoulder * (0.06 + 0.74 * sheet + body * 0.30)
+  float streak = smoothstep(-0.35, 0.21, strand + 0.6 * filament);
+  float flameDensity = shoulder * (0.04 + 0.70 * sheet + body * (0.06 + 0.38 * streak))
     * smoothFalloff(1.05, 0.91, p.y) * smoothstep(-0.01, 0.06, p.y);
   float coreDepth = smoothFalloff(0.21, 0.045, length(vec3(p.x, (p.y - 0.32) * 0.74, p.z * 1.35)));
   outCoreDepth = coreDepth;
-  float temp01 = saturate(0.10 + 0.54 * smoothstep(-0.03, 0.53, front)
-    + 0.25 * coreDepth + 0.16 * sheet + 0.10 * eddy);
+  float temp01 = saturate(0.075 + 0.48 * smoothstep(-0.03, 0.53, front)
+    + 0.20 * coreDepth + 0.15 * sheet + 0.19 * streak + 0.12 * eddy);
   float blueFringe = smoothFalloff(0.19, 0.06, p.y) * smoothstep(0.14, 0.56, simA.r) * sheet;
 
   // Volumetric twilight wood smoke
