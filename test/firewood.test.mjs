@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { FUELS, PILE } from '../src/graphics/hearth.js';
 import { Firewood, MAX_LOGS } from '../src/graphics/firewood.js';
 
 function run(sim, frames, fps = 60, impact) {
@@ -90,4 +91,95 @@ test('burnout releases the slot and lets another log enter', () => {
   run(sim, 2);
   assert.ok(!sim.logs.includes(log));
   assert.ok(sim.add());
+});
+
+const center = { x: 0, z: 0, yaw: 0 };
+
+test('the initial structure breaks under load, settles and burns down without input', () => {
+  const sim = new Firewood(() => -0.018);
+  const peak = () => Math.max(0, ...sim.logs.flatMap(l => [l.a[1], l.b[1]]));
+  const height = peak();
+  assert.equal(sim.logs.length, PILE.length);
+  assert.ok(height > 0.3);
+  const breaks = [];
+  run(sim, 60 * 25, 60, (p, event) => {
+    assert.equal(event, 'break');
+    assert.ok(p.every(Number.isFinite));
+    breaks.push(p);
+  });
+  assert.ok(breaks.length > 0);
+  assert.ok(sim.logs.some(l => l.fragment));
+  assert.ok(peak() < height * 0.85);
+  run(sim, 60 * 160);
+  assert.ok(peak() < 0.08);
+  assert.ok(sim.power < 0.2);
+  assert.ok(sim.add('pine', center));
+  run(sim, 60 * 6);
+  assert.ok(sim.power > 0.45);
+});
+
+test('a cold layout keeps its fuel until ignition and honours placement angles', () => {
+  const sim = new Firewood(() => -0.018, false);
+  assert.equal(sim.ignite(), false);
+  sim.add('oak', { x: 0.08, z: -0.04, yaw: Math.PI / 2, pitch: Math.PI / 6 });
+  const beam = sim.logs[0];
+  assert.ok(Math.abs(beam.b[1] - beam.a[1] - FUELS.oak.length / 2) < 1e-7);
+  assert.ok(Math.abs(beam.a[0] - 0.08) < 1e-7);
+  assert.ok(beam.a[2] < beam.b[2]);
+  run(sim, 600, 60, () => assert.fail('no fire effects during placement'));
+  assert.equal(beam.heat, 0);
+  assert.equal(beam.burn, 0);
+  assert.equal(sim.power, 0);
+  assert.ok(sim.ignite());
+  assert.equal(sim.ignite(), false);
+  run(sim, 480);
+  assert.ok(beam.burn > 0);
+  assert.ok(sim.power > 0.4);
+});
+
+test('fuel selection changes mass, ignition delay and consumption rate', () => {
+  const times = [];
+  const masses = [];
+  const burned = [];
+  for (const kind of ['twig', 'pine', 'oak', 'round']) {
+    const sim = new Firewood(() => -0.018, false);
+    sim.add(kind, center);
+    run(sim, 30);
+    sim.ignite();
+    const log = sim.logs[0];
+    masses.push(1 / log.invMass);
+    let first = Infinity;
+    for (let frame = 0; frame < 600; frame++) {
+      sim.advance(1 / 60);
+      if (log.burn > 0) first = Math.min(first, frame);
+    }
+    assert.ok(Number.isFinite(first));
+    times.push(first);
+    burned.push(log.burn);
+  }
+  for (let i = 1; i < times.length; i++) {
+    assert.ok(masses[i] > masses[i - 1]);
+    assert.ok(times[i] > times[i - 1]);
+    assert.ok(burned[i] < burned[i - 1]);
+  }
+});
+
+test('the pile accepts more than six additions and never evicts a live piece', () => {
+  const sim = new Firewood(() => -0.018);
+  const original = [...sim.logs];
+  let accepted = 0;
+  while (!sim.full && accepted < MAX_LOGS) {
+    assert.ok(sim.add('pine'));
+    accepted++;
+    run(sim, 15);
+  }
+  assert.ok(accepted > 6);
+  assert.ok(sim.full);
+  assert.equal(sim.add('round'), false);
+  assert.ok(original.every(l => sim.logs.includes(l)));
+  assert.ok(sim.logs.length < MAX_LOGS);
+  run(sim, 60 * 28);
+  assert.ok(sim.logs.length <= MAX_LOGS);
+  sim.pack();
+  assert.ok([...sim.endsA, ...sim.endsB, ...sim.poses].every(Number.isFinite));
 });
