@@ -6,6 +6,14 @@ export const FUELS = {
   round: { label: '丸太', hint: '太く、火持ちが長い', radius: 0.065, length: 0.49, density: 630, ignition: 6.2, duration: 186, material: 3 },
 };
 
+// Shared perimeter hearth stones (mirrors mapHearthStones in shaders/wood.js).
+export const STONES = [
+  { center: [-0.34, -0.032, -0.26], radii: [0.064, 0.026, 0.048] },
+  { center: [ 0.28, -0.033, -0.24], radii: [0.058, 0.024, 0.042] },
+  { center: [-0.43, -0.034,  0.08], radii: [0.048, 0.022, 0.038] },
+  { center: [ 0.42, -0.035,  0.14], radii: [0.056, 0.023, 0.045] },
+];
+
 // Loose crib over the coal bed, with leaning side pieces and kindling.
 // The solver settles this once before the first frame. No pinned endpoints.
 export const PILE = [

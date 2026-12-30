@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FUELS, PILE } from '../src/graphics/hearth.js';
+import { FUELS, PILE, STONES } from '../src/graphics/hearth.js';
 import { Firewood, MAX_LOGS } from '../src/graphics/firewood.js';
 
 function run(sim, frames, fps = 60, impact) {
@@ -189,7 +189,7 @@ test('heavy logs settle on elevated terrain without tunneling and unknown fuel f
   assert.ok(sim.add('unknown-fuel', { x: 0.9, z: 0, yaw: 0, pitch: 0 }));
   assert.equal(sim.logs[0].kind, 'pine');
   run(sim, 30);
-  assert.ok(sim.add('round', { x: 1.4, z: 0, yaw: 0, pitch: 0 }));
+  assert.ok(sim.add('round', { x: 1.7, z: 0, yaw: 0, pitch: 0 }));
   const heavy = sim.logs[1];
   run(sim, 150);
   const expected = 0.20 + heavy.radius * 0.87;
@@ -198,4 +198,33 @@ test('heavy logs settle on elevated terrain without tunneling and unknown fuel f
   }
   sim.pack();
   assert.ok([...sim.endsA, ...sim.endsB, ...sim.poses].every(Number.isFinite));
+});
+
+test('invMass grows finitely during extreme burn, stones support logs and cold knocks stay separate from fire impacts', () => {
+  const sim = new Firewood(() => -0.04, false);
+  const woodEvents = [];
+  const stone = STONES[0];
+  assert.ok(sim.add('pine', { x: stone.center[0], z: stone.center[2], yaw: 0, pitch: 0 }));
+  const resting = sim.logs[0];
+  const initialInvMass = resting.invMass;
+  for (let i = 0; i < 120; i++) {
+    sim.advance(1 / 60, () => assert.fail('unlit placement must not trigger fire impact'), (kind, str) => {
+      woodEvents.push({ kind, str });
+    });
+  }
+  assert.ok(woodEvents.some(e => e.kind === 'place'));
+  const stoneTop = stone.center[1] + stone.radii[1];
+  const midY = (resting.a[1] + resting.b[1]) * 0.5;
+  assert.ok(midY >= stoneTop + resting.radius * 0.80, `expected log on stone (${stoneTop}), got ${midY}`);
+
+  // Extreme burn updates invMass finitely without divergence.
+  assert.ok(sim.ignite());
+  resting.heat = 1;
+  resting.burn = 0.9999;
+  run(sim, 1);
+  if (sim.logs.includes(resting)) {
+    assert.ok(Number.isFinite(resting.invMass));
+    assert.ok(resting.invMass > initialInvMass);
+    assert.ok(resting.invMass < initialInvMass * 30);
+  }
 });

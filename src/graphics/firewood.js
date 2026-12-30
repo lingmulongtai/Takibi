@@ -1,4 +1,4 @@
-import { PILE, FUELS } from './hearth.js';
+import { PILE, FUELS, STONES } from './hearth.js';
 
 // Leave headroom for pieces to fracture even in a full fire.
 export const MAX_LOGS = 32;
@@ -9,13 +9,20 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const lerp = (a, b, t) => a.map((x, k) => x + (b[k] - x) * t);
 
+function computeInvMass(kind, length, radius, initialRadius) {
+  const safeR = Math.max(radius, initialRadius * 0.2, 0.003);
+  const safeL = Math.max(length, 0.02);
+  return 1 / (FUELS[kind].density * safeL * Math.PI * safeR * safeR);
+}
+
 function piece(kind, a, b, seed, radius = FUELS[kind].radius) {
   const length = Math.hypot(...sub(b, a));
   return {
     kind, a, b, prevA: [...a], prevB: [...b], length, seed,
     age: 0, roll: seed * 2.4, spin: 0, initialRadius: radius, radius,
     burn: 0, heat: 0, neighbourHeat: 0, load: 0, landed: false, fragment: false,
-    invMass: 1 / (FUELS[kind].density * length * Math.PI * radius * radius),
+    settleImpact: 0,
+    invMass: computeInvMass(kind, length, radius, radius),
   };
 }
 
@@ -58,6 +65,8 @@ function contact(a, t, b, u, normal, depth) {
   if (!a.landed) {
     a.landed = true;
     a.impact = point.map((v, k) => v - normal[k] * a.radius);
+  } else if (approach < -0.58 * STEP && a.age > 0.25) {
+    a.settleImpact = Math.max(a.settleImpact, Math.min(1, -approach / (2.6 * STEP)));
   }
 }
 
@@ -105,7 +114,8 @@ function fracture(log, t) {
     part.prevA = lerp(log.prevA, log.prevB, lo);
     part.prevB = lerp(log.prevA, log.prevB, hi);
     Object.assign(part, { fragment: true, landed: true, burn: log.burn, heat: log.heat,
-      radius: log.radius, roll: log.roll, age: log.age });
+      radius: log.radius, roll: log.roll, age: log.age,
+      invMass: computeInvMass(log.kind, part.length, log.radius, log.initialRadius) });
     return part;
   });
 }
@@ -124,7 +134,11 @@ export class Firewood {
     if (!lit) return;
     this.logs = PILE.map(([kind, a, b, radius, burn], i) => {
       const log = piece(kind, [...a], [...b], 1.1 + i * 1.3, radius);
-      return Object.assign(log, { landed: true, burn, heat: 1, radius: radius * Math.sqrt(1 - burn) });
+      const liveRadius = radius * Math.sqrt(1 - burn);
+      return Object.assign(log, {
+        landed: true, burn, heat: 1, radius: liveRadius,
+        invMass: computeInvMass(kind, log.length, liveRadius, radius),
+      });
     });
     // Let gravity find a load-bearing arrangement before showing the scene.
     for (let i = 0; i < 110; i++) {
@@ -138,6 +152,7 @@ export class Firewood {
   }
 
   get full() { return this.logs.length >= LOAD_LIMIT; }
+  get cooling() { return this.logs.some(l => !l.landed && l.age < 0.18); }
 
   ignite() {
     if (this.lit || !this.logs.length) return false;
@@ -147,7 +162,7 @@ export class Firewood {
   }
 
   add(kind = 'pine', placement) {
-    if (this.full || this.logs.some(l => !l.landed && l.age < 0.18)) return false;
+    if (this.full || this.cooling) return false;
     const species = Object.prototype.hasOwnProperty.call(FUELS, kind) ? kind : 'pine';
     const fuel = FUELS[species];
     const i = this.sequence++;
@@ -157,7 +172,28 @@ export class Firewood {
     const pitch = placement?.pitch ?? 0;
     const rise = fuel.length * 0.5 * Math.sin(pitch);
     const half = fuel.length * (placement ? 0.5 * Math.cos(pitch) : 0.47 + 0.04 * Math.sin(i * 3.7));
-    const top = this.logs.reduce((y, l) => Math.max(y, Math.max(l.a[1], l.b[1]) + l.radius), 0.09);
+    let top;
+    if (placement) {
+      const dx = Math.abs(half * Math.cos(yaw));
+      const dz = Math.abs(half * Math.sin(yaw));
+      top = Math.max(
+        this.heightAt(placement.x, placement.z),
+        this.heightAt(placement.x - dx, placement.z - dz),
+        this.heightAt(placement.x + dx, placement.z + dz),
+        0.055,
+      );
+      for (const l of this.logs) {
+        const pad = l.radius + fuel.radius;
+        if (placement.x + dx >= Math.min(l.a[0], l.b[0]) - pad &&
+            placement.x - dx <= Math.max(l.a[0], l.b[0]) + pad &&
+            placement.z + dz >= Math.min(l.a[2], l.b[2]) - pad &&
+            placement.z - dz <= Math.max(l.a[2], l.b[2]) + pad) {
+          top = Math.max(top, Math.max(l.a[1], l.b[1]) + l.radius);
+        }
+      }
+    } else {
+      top = this.logs.reduce((y, l) => Math.max(y, Math.max(l.a[1], l.b[1]) + l.radius), 0.09);
+    }
     const end = s => placement
       ? [placement.x + s * half * Math.cos(yaw), top + fuel.radius + 0.035 + Math.abs(rise) + s * rise,
          placement.z + s * half * Math.sin(yaw)]
@@ -175,11 +211,11 @@ export class Firewood {
     return true;
   }
 
-  advance(dt, onImpact) {
+  advance(dt, onImpact, onWoodSound) {
     this.accumulator += Math.min(dt, 0.1);
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
-      this.step(onImpact);
+      this.step(onImpact, onWoodSound);
     }
   }
 
@@ -211,7 +247,17 @@ export class Firewood {
           const z = log.a[2] + t * (log.b[2] - log.a[2]);
           if (y > 0.29) continue;
           const coals = 0.050 * Math.sqrt(Math.max(0, 1 - (x*x + (z+0.038)**2) / 0.061));
-          const floor = Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity);
+          let stoneTop = -Infinity;
+          for (let s = 0; s < STONES.length; s++) {
+            const { center, radii } = STONES[s];
+            const sx = (x - center[0]) / radii[0];
+            const sz = (z - center[2]) / radii[2];
+            const sr2 = sx * sx + sz * sz;
+            if (sr2 < 1) {
+              stoneTop = Math.max(stoneTop, center[1] + radii[1] * Math.sqrt(1 - sr2));
+            }
+          }
+          const floor = Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity, stoneTop);
           const depth = floor + log.radius * 0.87 - y;
           if (depth > 0) contact(log, t, null, 0, [0, 1, 0], depth);
         }
@@ -228,7 +274,7 @@ export class Firewood {
     }
   }
 
-  step(onImpact) {
+  step(onImpact, onWoodSound) {
     this.solve();
     let output = 0;
     for (let i = this.logs.length - 1; i >= 0; i--) {
@@ -238,7 +284,12 @@ export class Firewood {
       if (log.landed) log.spin *= 0.91;
       if (log.impact) {
         if (this.lit) onImpact?.(log.impact, 'land');
+        else onWoodSound?.('place', 0.85);
         log.impact = null;
+      }
+      if (log.settleImpact > 0) {
+        onWoodSound?.('settle', log.settleImpact);
+        log.settleImpact = 0;
       }
       if (!this.lit || !log.landed) continue;
 
@@ -260,6 +311,7 @@ export class Firewood {
         continue;
       }
       log.radius = log.initialRadius * Math.sqrt(1 - log.burn);
+      log.invMass = computeInvMass(log.kind, log.length, log.radius, log.initialRadius);
       const weakness = log.burn + 0.16 * clamp(log.load / 0.0015);
       if (!log.fragment && log.length > 0.22 && weakness > 0.74 && this.logs.length < MAX_LOGS) {
         const cut = Math.max(0.32, Math.min(t, 0.68));
