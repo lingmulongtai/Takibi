@@ -490,14 +490,14 @@ void main() {
     return;
   }
 
-  // Sample in the closest log's bowed local frame. Branches outside
-  // those surfaces use an isotropic bark pattern instead.
+  // Lay grain along the closest log or branch.
   vec4 q;
   float logDist = mapLogs(p, true, q);
   bool branch = logDist > 0.005;
+  if (branch) q = branchGrain(p);
   float split, fine;
   float bark = branch ? 1.0 : smoothstep(-0.012, 0.021, q.z);
-  vec3 driftwoodAlbedo = timber(branch ? p : q.xyz, branch ? 9.3 : q.w, bark, split, fine);
+  vec3 driftwoodAlbedo = timber(q.xyz, q.w, bark, split, fine);
 
   vec3 toCore = normalize(fireMainPos - p);
   float facingFire = saturate(dot(n, toCore));

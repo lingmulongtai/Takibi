@@ -171,6 +171,23 @@ float sdGnarledBranch(vec3 p, vec3 a, vec3 b, float ra, float rb, float crookAmp
   return sdBranchSimple(p, a, b, ra, rb, crookAmp, seed) - bark;
 }
 
+// Align bark grooves with the closest curved branch, even on the
+// low, almost horizontal pieces lying on the sand.
+vec4 branchGrain(vec3 p) {
+  float best = 1e5;
+  vec4 grain = vec4(0.0);
+  ${BRANCHES.map(({base, tip, seed}, i) => `{
+    float dist = abs(sdGnarledBranch(p, ${branchArgs[i]}));
+    if (dist < best) {
+      best = dist;
+      float halfLen, t;
+      vec3 local = evalPlankLocal(p, ${vector(base)}, ${vector(tip)}, vec3(0,0,1), ${seed}, halfLen, t);
+      grain = vec4(local, ${seed});
+    }
+  }`).join('\n  ')}
+  return grain;
+}
+
 // Asymmetric faceted coastal stones deeply nestled in the perimeter sand
 float sdHearthStone(vec3 p, vec3 center, vec3 radii, float yaw, float seed) {
   vec3 q = p - center;

@@ -27,12 +27,14 @@ mat3 logBasis(vec3 axis, float roll) {
 }
 
 float logSurface(vec3 q, float halfLen, float radius, float seed) {
+  float along = clamp(q.y / halfLen, -1.0, 1.0);
+  q.xz += vec2(sin(3.7 * along + seed), cos(2.9 * along + seed)) * radius * (0.16 * (1.0 - along * along));
   float ridge = noise3D(q * vec3(91.0, 13.0, 91.0) + seed) - 0.5;
   float flake = noise3D(q * vec3(146.0, 54.0, 146.0) + seed) - 0.5;
-  float taper = 1.0 - 0.065 * q.y / halfLen;
+  float taper = 1.0 - 0.085 * along + 0.044 * sin(along * 6.5 + seed);
   float side = max(length(q.xz) - radius * taper, -q.z - radius * 0.72);
   side += (0.17 * ridge + 0.064 * flake) * radius;
-  float cap = abs(q.y) - halfLen - radius * (0.36 + ridge * 0.32);
+  float cap = abs(q.y) - halfLen - radius * (0.34 + ridge * 0.46);
   return max(side, cap);
 }
 
@@ -52,7 +54,7 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     if (length(perpendicular) > halfLen + 1.5 * radius) continue;
     mat3 basis = logBasis(normalize(b - a), uLogPose[i].x);
     vec3 origin = off * basis, dir = rd * basis;
-    vec3 box = vec3(radius * 1.21, halfLen + radius * 0.6, radius * 1.21);
+    vec3 box = vec3(radius * 1.41, halfLen + radius * 0.6, radius * 1.41);
     vec3 inv = 1.0 / (dir + vec3(1e-7));
     vec3 left = -origin * inv - abs(box * inv);
     vec3 right = -origin * inv + abs(box * inv);
@@ -100,8 +102,8 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     float wrap = pow(1.0 - saturate(dot(n, -rd)), 3.0);
     vec3 ambient = vec3(0.15, 0.19, 0.30) * uSkyExposure * (0.55 + 0.4 * n.y);
     vec3 fire = vec3(1.0, 0.31, 0.046) * flk * uFireGain;
-    color = wood * (ambient + fire * (0.23 + 2.6 * diffuse + wrap * 0.6) / (0.16 + 2.4 * dot(toLight, toLight)));
-    float heat = charred * exposure * (0.72 * cracks + 0.35 * split) * (0.33 + fine);
+    color = wood * (ambient + fire * (0.15 + 2.15 * diffuse + wrap * 0.6) / (0.16 + 2.4 * dot(toLight, toLight)));
+    float heat = charred * exposure * (0.68 * cracks + 0.28 * split) * (0.21 + fine) * smoothstep(0.16, 0.68, noise3D(q * 22.0 + seed));
     color += vec3(1.0, 0.087, 0.002) * heat * heat * (3.0 + flk);
   }
 
