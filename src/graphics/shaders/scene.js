@@ -441,7 +441,6 @@ void main() {
   // --- ASH/CHARCOAL BED & HEARTH COBBLES ---
   vec3 n = calcWoodNormal(p);
 
-
   if (hitMat == MAT_STONE) {
     float stoneNoise = fbm3DFast(p * 42.0);
     float fineSpeck = noise3D(p * 145.0);
@@ -481,7 +480,7 @@ void main() {
     );
     // Chalky pale warm-grey wood ash crust on upper settled coals & outer perimeter
     float ashDust = smoothstep(0.36, 0.72, fbm3DFast(p * 19.0 + vec3(5.2, 1.1, 3.4))) * (0.45 + 0.55 * saturate(n.y));
-    vec3 coalBase = mix(vec3(0.008, 0.007, 0.008), vec3(0.098, 0.09, 0.083), ashDust * (1.0 - emberHeat * 0.68) * 0.85);
+    vec3 coalBase = mix(vec3(0.022, 0.022, 0.024), vec3(0.15, 0.14, 0.13), ashDust * (1.0 - emberHeat * 0.68) * 0.85);
     vec3 ashAmb = coalBase * skyAmbAvg * (0.35 + 0.65 * saturate(n.y));
     vec3 ashFire = coalBase * fireMainCol * 0.22 * max(dot(n, normalize(fireMainPos - p)), 0.0);
     outBase = vec4(max(ashAmb, vec3(0.0)), tHit);
@@ -563,7 +562,7 @@ void main() {
       // Live wind-fanned glowing charcoal bed & alligator-char ember fissures!
       float windWave = 0.82 + 0.36 * saturate(uWindGust) * (0.5 + 0.5 * sin(uTime * 3.1 - ndc.x * 11.0 + ndc.y * 5.0));
       float pulse = 0.74 + 0.26 * sin(uTime * 2.4 + ndc.x * 32.0 + ndc.y * 24.0);
-      float heat = saturate(sqrt(uPower) * meta * (1.0 + uStoke * 0.55) * pulse * windWave);
+      float heat = saturate(uPower * meta * (1.0 + uStoke * 0.55) * pulse * windWave);
       float tempK = mix(900.0, 2320.0, heat);
       color += blackbodyColor(tempK) * pow(heat, 1.40) * (6.4 + uStoke * 3.8);
     } else if (meta < -0.008) {

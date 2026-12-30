@@ -101,7 +101,7 @@ float woodBoundDist(vec3 p) {
 // Only the fixed coal bed and coastal stones belong in the static cache.
 float mapWoodShadow(vec3 p) {
   vec3 coalCenter = p - vec3(0.0, 0.001, -0.038);
-  float dCoalApprox = (length(coalCenter * vec3(0.95, 2.8, 0.95)) - 0.23) * 0.52;
+  float dCoalApprox = (length(coalCenter * vec3(0.95, 4.8, 0.95)) - 0.23) * 0.24;
   float d = dCoalApprox;
   if (p.y < 0.06) {
     d = min(d, mapHearthStones(p));
@@ -117,9 +117,9 @@ vec2 mapWood(vec3 p) {
 
   // Mounded charcoal and fallen embers.
   vec3 coalCenter = p - vec3(0.0, 0.001, -0.038);
-  float coalR = length(coalCenter * vec3(0.95, 2.8, 0.95));
-  float coalLumps = (fbm3DFast(p * 21.0 + vec3(2.1, 0.5, 4.7)) - 0.5) * 0.042;
-  float dCoal = (coalR - 0.235) * 0.52 + coalLumps;
+  float coalR = length(coalCenter * vec3(0.95, 4.8, 0.95));
+  float coalLumps = (fbm3DFast(p * 21.0 + vec3(2.1, 0.5, 4.7)) - 0.5) * 0.024;
+  float dCoal = (coalR - 0.235) * 0.24 + coalLumps;
 
   // Small fallen glowing charcoal chunks nestled in the ash near the V-gap mouth
   float dFallen1 = length((p - vec3(-0.102, -0.010, -0.341)) * vec3(1.0, 1.45, 1.2)) - 0.024;

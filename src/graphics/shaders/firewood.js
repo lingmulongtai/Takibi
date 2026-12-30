@@ -34,14 +34,14 @@ float logSurface(vec3 q, float halfLen, float radius, vec4 pose) {
   q.xz += vec2(sin(3.7 * along + seed), cos(2.9 * along + seed)) * radius * ((twig ? 0.30 : 0.13) * (1.0 - along * along));
   float ridge = noise3D(q * vec3(91.0, 13.0, 91.0) + seed) - 0.5;
   float flake = noise3D(q * vec3(146.0, 54.0, 146.0) + seed) - 0.5;
-  float taper = 1.0 - (twig ? 0.21 : 0.066) * along + 0.044 * sin(along * 6.5 + seed);
+  float taper = 1.06 - (twig ? 0.19 : 0.056) * along + 0.044 * sin(along * 6.5 + seed);
   float side = length(q.xz) - radius * taper;
   if (!twig && !roundLog) {
-    side = max(side, -q.z - radius * 0.72);
-    side = max(side, dot(q.xz, vec2(0.92, -0.392)) - radius * 0.78);
+    side = max(side, -q.z - radius * 0.85);
+    side = max(side, dot(q.xz, vec2(0.92, -0.392)) - radius * 0.88);
   }
   side += (0.17 * ridge + 0.064 * flake) * radius;
-  float cap = abs(q.y) - halfLen - radius * (0.34 + ridge * 0.46);
+  float cap = abs(q.y) - halfLen - radius * (0.68 + ridge * 0.46);
   return max(side, cap);
 }
 
@@ -64,7 +64,7 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     if (length(perpendicular) > halfLen + 1.5 * radius) continue;
     mat3 basis = logBasis(normalize(b - a), uLogPose[i].x);
     vec3 origin = off * basis, dir = rd * basis;
-    vec3 box = vec3(radius * 1.41, halfLen + radius * 0.6, radius * 1.41);
+    vec3 box = vec3(radius * 1.41, halfLen + radius * 0.94, radius * 1.41);
     vec3 inv = 1.0 / (dir + vec3(1e-7));
     vec3 left = -origin * inv - abs(box * inv);
     vec3 right = -origin * inv + abs(box * inv);
@@ -115,7 +115,9 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     vec3 toLight = light - p;
     float diffuse = max(0.0, dot(normalize(toLight), n));
     float wrap = pow(1.0 - saturate(dot(n, -rd)), 3.0);
-    vec3 ambient = vec3(0.15, 0.19, 0.30) * uSkyExposure * (0.55 + 0.4 * n.y);
+    vec3 ambient = vec3(0.28, 0.33, 0.48) * max(0.42, uSkyExposure) * (0.7 + 0.42 * n.y);
+    // Light from the open sky still defines the grain before ignition.
+    ambient += vec3(0.32, 0.29, 0.28) * (1.0 - uPower) * (0.8 + 0.5 * n.y);
     vec3 fire = vec3(1.0, 0.31, 0.046) * flk * uFireGain;
     color = wood * (ambient + fire * (0.15 + 2.15 * diffuse + wrap * 0.6) / (0.16 + 2.4 * dot(toLight, toLight)));
     float heat = pose.w * charred * exposure * (0.68 * cracks + 0.28 * split) * (0.21 + fine) * smoothstep(0.16, 0.68, noise3D(q * 22.0 + seed));
@@ -136,6 +138,6 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     float penumbra = smoothFalloff(0.035 + 0.22 * t, -0.03, gap);
     shade = min(shade, 1.0 - penumbra * mix(0.86, 0.29, smoothstep(0.0, 0.42, t)));
   }
-  color *= shade;
+  color *= mix(0.62 + 0.38 * shade, shade, uPower);
 }
 `;
