@@ -160,6 +160,8 @@ export class TakibiPipeline {
 
     this.displayWidth = displayW;
     this.displayHeight = displayH;
+    // Frame the hearth more tightly in landscape, retaining the side logs on phones.
+    this.focal = Math.min(2.38, 1.16 + 1.08 * renderW / renderH);
     this.renderWidth = renderW;
     this.renderHeight = renderH;
 
@@ -226,7 +228,7 @@ export class TakibiPipeline {
     const fwd = normalize3([target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]]);
     const right = normalize3(cross3([0, 1, 0], fwd));
     const up = cross3(fwd, right);
-    return { pos, right, up, fwd, focal: 1.56 };
+    return { pos, right, up, fwd, focal: this.focal };
   }
 
   _bakeStaticGBuffer(cameraOffset, highQuality = true) {
@@ -252,6 +254,7 @@ export class TakibiPipeline {
     gl.uniform1i(bakeProg.uniform('uSandMap'), 2);
 
     gl.uniform2f(bakeProg.uniform('uResolution'), rw, rh);
+    gl.uniform1f(bakeProg.uniform('uFocal'), this.focal);
     gl.uniform2f(bakeProg.uniform('uCameraOffset'), cameraOffset.x, cameraOffset.y);
     gl.uniform1f(bakeProg.uniform('uSkyExposure'), this.mood.skyExposure);
     gl.uniform1f(bakeProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
@@ -330,6 +333,7 @@ export class TakibiPipeline {
     gl.uniform2f(sceneProg.uniform('uResolution'), rw, rh);
     gl.uniform1f(sceneProg.uniform('uTime'), time);
     gl.uniform1f(sceneProg.uniform('uFrameIndex'), this.frameIndex);
+    gl.uniform1f(sceneProg.uniform('uFocal'), this.focal);
     gl.uniform2f(sceneProg.uniform('uCameraOffset'), cameraOffset.x, cameraOffset.y);
     gl.uniform1f(sceneProg.uniform('uFireFlicker'), fireFlicker);
     gl.uniform1f(sceneProg.uniform('uStoke'), stoke);

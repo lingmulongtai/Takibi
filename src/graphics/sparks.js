@@ -64,7 +64,7 @@ void main() {
   vec2 perpPx = vec2(-dirPx.y, dirPx.x);
 
   // Perspective-scaled sharp ember radius + physical Circle-of-Confusion optical bokeh expansion
-  float sharpPx = clamp((aParams.x / zCam) * uResolution.y * 0.56, 1.20, 4.8);
+  float sharpPx = clamp((aParams.x / zCam) * uResolution.y * 0.43, 0.90, 3.2);
   float resScale = uResolution.y / 1080.0;
   float cocPx = (abs(zCam - uFocusDist) / max(zCam, 0.35)) * uCocScale * resScale;
   float pxRadius = sharpPx + cocPx;
@@ -120,9 +120,9 @@ void main() {
   float sharpHalo = exp(-r2 * 2.1) * 0.35;
   float bokehDisc = (1.0 - smoothstep(0.62, 1.0, r2)) * (0.76 + 0.28 * smoothstep(0.25, 0.80, r2));
 
-  vec3 hotCol = vec3(1.0, 0.90, 0.56);
-  vec3 midCol = vec3(1.0, 0.42, 0.08);
-  vec3 coolCol = vec3(0.95, 0.14, 0.015);
+  vec3 hotCol = vec3(1.0, 0.52, 0.09);
+  vec3 midCol = vec3(1.0, 0.16, 0.010);
+  vec3 coolCol = vec3(0.95, 0.048, 0.002);
   vec3 col = mix(coolCol, midCol, smoothstep(0.0, 0.55, vTemp));
   col = mix(col, hotCol, smoothstep(0.55, 1.0, vTemp));
 

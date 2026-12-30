@@ -20,25 +20,20 @@ uniform vec2 uResolution;
 uniform vec2 uTexelSize;
 uniform int uDofTaps;
 
-const float FOCUS_DIST = 2.08;
 const float GOLDEN_ANGLE = 2.39996323;
 
 float computeCoC(float d) {
-  if (d < 1.58) {
-    float nearT = clamp((1.58 - d) / 0.68, 0.0, 1.0);
-    return nearT * nearT * 4.0;
-  }
-  if (d > 3.10) {
-    float farT = clamp((d - 3.10) / 28.0, 0.0, 1.0);
-    return smoothstep(0.0, 1.0, farT) * 2.35;
-  }
-  return 0.0;
+  // Thin-lens blur scales with the difference in reciprocal depth.
+  return 4.8 * smoothstep(0.12, 0.96, abs(1.0 - 2.08 / max(d, 0.1)));
 }
 
 vec3 sampleHdr(vec2 uv, out float depth) {
   vec4 s = textureLod(uSceneTex, uv, 0.0);
   vec3 sp = textureLod(uSparksTex, uv, 0.0).rgb;
-  depth = s.a;
+  // The depth buffer holds the surface behind a translucent flame. Keep
+  // incandescent foreground samples in focus even against distant water.
+  float flame = smoothstep(1.15, 1.75, s.r - s.b);
+  depth = mix(s.a, 2.08, flame);
   return s.rgb + sp;
 }
 
@@ -54,7 +49,7 @@ void main() {
   float resScale = clamp(uResolution.y / 1080.0, 0.65, 1.6);
   float centerCoC = computeCoC(centerDepth) * resScale;
 
-  // Fast path: keeps ~65% of screen (entire campfire, wood grain, cobbles & central sand) 100% razor-sharp at 1 tap!
+  // Skip the gather inside the focal plane.
   if (centerCoC < 0.55) {
     fragColor = vec4(centerCol, 1.0);
     return;
@@ -254,8 +249,8 @@ vec3 agxTonemap(vec3 val) {
 
   vec3 lumaWeights = vec3(0.2126, 0.7152, 0.0722);
   float luma = dot(val, lumaWeights);
-  val = pow(max(val, vec3(0.0)), vec3(1.06));
-  val = mix(vec3(luma), val, 1.12);
+  val = pow(max(val, vec3(0.0)), vec3(1.14));
+  val = mix(vec3(luma), val, 1.21);
   return clamp(val, 0.0, 1.0);
 }
 
@@ -270,7 +265,7 @@ void main() {
   float r2 = dot(centered, centered);
 
   // Subtle corner optical dispersion (DSLR prime glass edge character)
-  vec2 caOffset = centered * r2 * 0.0040;
+  vec2 caOffset = centered * r2 * 0.0012;
   vec3 sceneCol;
   if (uSharpen > 0.001) {
     vec3 c = texture(uSceneTex, vUv).rgb;
@@ -299,14 +294,14 @@ void main() {
   // Subtle horizontal ciliary lens flare streak from incandescent fire core
   vec3 streakL = texture(uHalationTex, clamp(vUv - vec2(0.018, 0.0), vec2(0.0), vec2(1.0))).rgb;
   vec3 streakR = texture(uHalationTex, clamp(vUv + vec2(0.018, 0.0), vec2(0.0), vec2(1.0))).rgb;
-  vec3 lensGlare = (streakL + streakR) * vec3(1.0, 0.62, 0.30) * 0.022;
+  vec3 lensGlare = (streakL + streakR) * vec3(1.0, 0.62, 0.30) * 0.005;
 
   vec3 hdr = sceneCol;
-  hdr += bloomCol * 0.092;
-  hdr += halationCol * vec3(1.0, 0.25, 0.03) * 0.080;
+  hdr += bloomCol * 0.038;
+  hdr += halationCol * vec3(1.0, 0.25, 0.03) * 0.042;
   hdr += lensGlare;
 
-  hdr *= 1.18;
+  hdr *= 0.91;
   vec3 col = agxTonemap(hdr);
 
   // Preserve deep cool twilight shadows & warm orange fire contrast
