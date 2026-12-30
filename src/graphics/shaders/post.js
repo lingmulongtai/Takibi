@@ -101,7 +101,7 @@ void main() {
   vec3 skyAmbAvg = 0.5 * (skyAmbLeft + skyAmbRight);
 
   // Integrate live 3D Navier-Stokes volumetric fire & backlit wood smoke strictly inside tight AABB
-  integrateVolumetricFire(
+  if (uFireGain > 0.0) integrateVolumetricFire(
     ro,
     rd,
     scene.a,

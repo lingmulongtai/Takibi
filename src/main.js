@@ -57,14 +57,16 @@ function bootstrap() {
   let stokeEnergy = 0;
 
   const triggerStoke = () => pipeline.firewood.add();
-  const onLogImpact = (point) => {
-    stokeEnergy = Math.min(1.0, stokeEnergy + 0.68);
-    pipeline.triggerSparkBurst(34, true, point);
+  const onLogImpact = (point, event) => {
+    const broken = event === 'break';
+    stokeEnergy = Math.min(1.0, stokeEnergy + (broken ? 0.18 : 0.68));
+    pipeline.triggerSparkBurst(broken ? 15 : 34, true, point);
     soundscape.triggerStoke();
   };
 
   // Sync audible driftwood pops directly to rising 3D glowing spark showers
   soundscape.onCracklePop((popAmp) => {
+    if (pipeline.firewood.power < 0.25) return;
     const count = 4 + Math.round(popAmp * 9);
     pipeline.triggerSparkBurst(count, popAmp > 0.78);
     stokeEnergy = Math.min(1.0, stokeEnergy + popAmp * 0.08);
@@ -185,6 +187,7 @@ function bootstrap() {
     // Update audio combustion, swash sync, wind gust, and head-parallax coupling at ~20Hz
     audioSyncAcc += dt;
     if (audioSyncAcc >= 0.05) {
+      soundscape.setFirePower(pipeline.firewood.power);
       soundscape.updateVisualCoupling(fireFlicker, stokeEnergy, windGust, elapsed, cameraOffset.x);
       audioSyncAcc = 0;
     }

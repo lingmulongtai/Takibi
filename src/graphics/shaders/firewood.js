@@ -1,24 +1,24 @@
 import { MAX_LOGS } from '../firewood.js';
 import { TIMBER_GLSL } from './wood.js';
 
-export function bindFirewood(gl, program, firewood, includePose = false) {
+export function bindFirewood(gl, program, firewood) {
   gl.uniform1i(program.uniform('uLogCount'), firewood?.logs.length ?? 0);
   if (!firewood?.logs.length) return;
   gl.uniform4fv(program.uniform('uLogA[0]'), firewood.endsA);
   gl.uniform4fv(program.uniform('uLogB[0]'), firewood.endsB);
-  if (includePose) gl.uniform4fv(program.uniform('uLogPose[0]'), firewood.poses);
+  gl.uniform4fv(program.uniform('uLogPose[0]'), firewood.poses);
 }
 
 export const FIREWOOD_UNIFORMS = /* glsl */ `
 uniform int uLogCount;
 uniform vec4 uLogA[${MAX_LOGS}]; // endpoint and radius
 uniform vec4 uLogB[${MAX_LOGS}]; // endpoint and burn fraction
+uniform vec4 uLogPose[${MAX_LOGS}]; // roll, grain seed, material, ignition
 `;
 
 export const FIREWOOD_GLSL = /* glsl */ `
 ${TIMBER_GLSL}
 ${FIREWOOD_UNIFORMS}
-uniform vec4 uLogPose[${MAX_LOGS}]; // roll, grain seed, material, ignition
 
 mat3 logBasis(vec3 axis, float roll) {
   vec3 x = normalize(cross(axis, abs(axis.z) > 0.94 ? vec3(0,1,0) : vec3(0,0,1)));

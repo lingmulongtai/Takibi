@@ -94,7 +94,8 @@ export class TakibiPipeline {
 
     // Real-time GPU Navier-Stokes buoyant fire & smoke fluid simulator (240x208 pre-warmed to equilibrium)
     this.fireSim = new FireFluidSim(gl, this.textures.noise, 240, 208);
-    this.fireSim.warmUp(105);
+    this.firewood.pack();
+    this.fireSim.warmUp(this.firewood);
 
     this.targets = {
       gBuffer: null,
@@ -129,6 +130,16 @@ export class TakibiPipeline {
   setMood(moodPreset) {
     this.mood = moodPreset;
     this.gBufferDirty = true;
+  }
+
+  setFirewood(firewood) {
+    this.firewood = firewood;
+    this.fireSim.clear();
+    this.sparks.clear();
+    if (firewood.lit) {
+      firewood.pack();
+      this.fireSim.warmUp(firewood);
+    }
   }
 
   triggerSparkBurst(count = 20, boosted = false, origin) {
@@ -307,8 +318,9 @@ export class TakibiPipeline {
 
     // Step real-time Navier-Stokes buoyant fire & smoke fluid simulation + 3D spark physics
     this.firewood.pack();
-    this.fireSim.step(dt, stoke, windGust, this.firewood);
-    this.sparks.update(dt, time, stoke, windGust);
+    const power = this.firewood.power;
+    if (this.firewood.lit) this.fireSim.step(dt, stoke, windGust, this.firewood);
+    this.sparks.update(dt, time, stoke, windGust, power);
 
     // --- PASS 1: Opaque Scene (Cached G-Buffer + Live 3D Ocean) ---
     const sceneProg = this.programs.scene;
@@ -328,7 +340,8 @@ export class TakibiPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.targets.gBuffer.textures[1]);
     gl.uniform1i(sceneProg.uniform('uGFireTex'), 3);
 
-    bindFirewood(gl, sceneProg, this.firewood, true);
+    bindFirewood(gl, sceneProg, this.firewood);
+    gl.uniform1f(sceneProg.uniform('uPower'), power);
     gl.uniform2f(sceneProg.uniform('uResolution'), rw, rh);
     gl.uniform1f(sceneProg.uniform('uTime'), time);
     gl.uniform1f(sceneProg.uniform('uFocal'), this.focal);
@@ -387,7 +400,7 @@ export class TakibiPipeline {
     gl.uniform1f(dofProg.uniform('uSkyExposure'), this.mood.skyExposure);
     gl.uniform1f(dofProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
     gl.uniform1f(dofProg.uniform('uAmbientBoost'), this.mood.ambientBoost);
-    gl.uniform1f(dofProg.uniform('uFireGain'), this.mood.fireGain);
+    gl.uniform1f(dofProg.uniform('uFireGain'), this.mood.fireGain * Math.sqrt(power));
     gl.uniform1i(dofProg.uniform('uFireSteps'), this.quality.fireSteps);
     gl.uniform2f(dofProg.uniform('uTexelSize'), 1 / rw, 1 / rh);
     gl.uniform1i(dofProg.uniform('uDofTaps'), this.quality.dofTaps ?? 8);

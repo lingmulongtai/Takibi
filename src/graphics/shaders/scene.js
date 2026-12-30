@@ -523,6 +523,7 @@ ${CAMERA_SHARED_GLSL}
 uniform float uStoke;
 uniform float uFireGain;
 uniform float uWindGust;
+uniform float uPower;
 
 ${FIREWOOD_GLSL}
 
@@ -539,7 +540,7 @@ void main() {
   vec4 gFire = textureLod(uGFireTex, vUv, 0.0);
   float sceneDepth = gBase.a;
 
-  float flk = uFireFlicker * (1.0 + uStoke * 0.35);
+  float flk = uPower * uFireFlicker * (1.0 + uStoke * 0.35);
   vec3 fireMainPos = vec3(
     0.01 + sin(uTime * 6.3) * 0.022,
     0.36 + sin(uTime * 8.1 + 1.3) * 0.024 + uStoke * 0.04,
@@ -562,7 +563,7 @@ void main() {
       // Live wind-fanned glowing charcoal bed & alligator-char ember fissures!
       float windWave = 0.82 + 0.36 * saturate(uWindGust) * (0.5 + 0.5 * sin(uTime * 3.1 - ndc.x * 11.0 + ndc.y * 5.0));
       float pulse = 0.74 + 0.26 * sin(uTime * 2.4 + ndc.x * 32.0 + ndc.y * 24.0);
-      float heat = saturate(meta * (1.0 + uStoke * 0.55) * pulse * windWave);
+      float heat = saturate(sqrt(uPower) * meta * (1.0 + uStoke * 0.55) * pulse * windWave);
       float tempK = mix(900.0, 2320.0, heat);
       color += blackbodyColor(tempK) * pow(heat, 1.40) * (6.4 + uStoke * 3.8);
     } else if (meta < -0.008) {
@@ -629,10 +630,10 @@ void main() {
     vec3 bgRd = rd;
     float plumeDist = length(vec2(ndc.x - 0.01, (ndc.y - 0.16) * 0.62));
     float hazeZone = exp(-plumeDist * plumeDist * 26.0) * smoothstep(-0.04, 0.10, ndc.y);
-    if (hazeZone > 0.005) {
+    if (uPower * hazeZone > 0.005) {
       float hz1 = noise2D(vec2(ndc.x * 11.0, ndc.y * 8.5 - uTime * 3.8)) - 0.5;
       float hz2 = noise2D(vec2(ndc.x * 21.0 + 7.1, ndc.y * 15.0 - uTime * 5.6)) - 0.5;
-      bgRd = normalize(rd + vec3((hz1 * 0.0038 + hz2 * 0.0016), hz1 * 0.00055, 0.0) * hazeZone * (1.0 + uStoke * 0.35));
+      bgRd = normalize(rd + vec3((hz1 * 0.0038 + hz2 * 0.0016), hz1 * 0.00055, 0.0) * uPower * hazeZone * (1.0 + uStoke * 0.35));
     }
 
     float tOcean = 1e5;

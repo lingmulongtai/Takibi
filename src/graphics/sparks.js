@@ -277,9 +277,14 @@ export class SparkSystem {
     }
   }
 
-  update(dt, time, stoke = 0, windGust = 0.35) {
+  clear() {
+    for (const spark of this.sparks) spark.active = false;
+    this.spawnAccumulator = 0;
+  }
+
+  update(dt, time, stoke = 0, windGust = 0.35, power = 1) {
     const clampedDt = Math.min(dt, 0.05);
-    const spawnRate = 28.0 + stoke * 62.0;
+    const spawnRate = power * power * (28.0 + stoke * 62.0);
     this.spawnAccumulator += clampedDt * spawnRate;
 
     while (this.spawnAccumulator >= 1.0) {

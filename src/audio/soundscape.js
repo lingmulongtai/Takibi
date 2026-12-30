@@ -91,7 +91,10 @@ export class SoundscapeController {
     compressor.connect(this.masterGain);
     this.masterGain.connect(ctx.destination);
 
-    this.fireSynth = new FireSynthesizer(ctx, brown, pink, warmth);
+    this.fireGain = ctx.createGain();
+    this.fireGain.gain.value = this.power ?? 1;
+    this.fireGain.connect(warmth);
+    this.fireSynth = new FireSynthesizer(ctx, brown, pink, this.fireGain);
     this.fireSynth.setFireVolume(this.volumes.fire);
     this.fireSynth.setCrackleVolume(this.volumes.crackle);
     if (this.popHandler) {
@@ -140,6 +143,11 @@ export class SoundscapeController {
     } else if (channel === 'wind' && this.windSynth) {
       this.windSynth.setVolume(clamped);
     }
+  }
+
+  setFirePower(power) {
+    this.power = power;
+    if (this.fireGain) this.fireGain.gain.setTargetAtTime(power, this.ctx.currentTime, 0.075);
   }
 
   updateVisualCoupling(fireFlicker, stoke, windGust = 0.35, elapsed = 0, cameraOffsetX = 0) {

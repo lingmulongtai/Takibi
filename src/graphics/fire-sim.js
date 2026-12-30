@@ -5,7 +5,7 @@ import { FULLSCREEN_VERTEX_SHADER } from './shaders/common.js';
 /**
  * Real-time GPU 2D Navier-Stokes Buoyant Fire & Smoke Simulation (240x208 RGBA16F ping-pong FBOs).
  * Implements incompressible fluid dynamics with:
- * - Central hearth coal-bed, teepee V-gap, and root branch combustion emitters (no detached outer branch fire!)
+ * - Coal bed and live fuel sources along each heated beam
  * - Thermal buoyancy + wind-gust coupled coastal breeze + stick vortex shedding
  * - Vorticity confinement for rolling Kelvin-Helmholtz flame curls & pinched-off detached flamelets
  * - 12-iteration warm-started Jacobi pressure projection
@@ -49,15 +49,9 @@ vec2 uvToWorld(vec2 uv) {
   return vec2(mix(-0.62, 0.72, uv.x), mix(-0.04, 1.08, uv.y));
 }
 
-float segDist2(vec2 p, vec2 a, vec2 b, out float t) {
-  vec2 pa = p - a;
-  vec2 ba = b - a;
-  t = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-  return length(pa - ba * t);
-}
 `;
 
-// Pass 1: Inject fuel & heat inside hearth core + inner branch root only,
+// Pass 1: Inject fuel & heat along the current pile,
 // and drive flamelet pinch-off & buoyant smoke generation.
 const FORCES_EMIT_STATE_FRAG = `#version 300 es
 precision highp float;
@@ -67,6 +61,7 @@ out vec4 fragColor;
 
 uniform sampler2D uStateTex;
 uniform float uDt;
+uniform float uPower;
 uniform float uStoke;
 ${FIREWOOD_UNIFORMS}
 ${SIM_COMMON}
@@ -85,31 +80,12 @@ void main() {
   float n3 = vnoise(w * 30.0 - vec2(uTime * 2.4, uTime * 6.5));
   float pulse = 0.55 + 0.65 * n1 + 0.35 * (n2 - 0.45) + 0.24 * (n3 - 0.5);
 
-  // --- Emitter 1: Blazing teepee heart tucked inside the center V-gap & coal bed ---
-  vec2 coreP = (w - vec2(-0.004, 0.160)) * vec2(1.0 / 0.148, 1.0 / 0.170);
-  float coreMask = exp(-dot(coreP, coreP) * 2.25) * smoothstep(-0.015, 0.035, w.y);
-
-  // Upper-center combustion continuation climbing behind & between the vertical charred sticks
-  vec2 midCoreP = (w - vec2(0.002, 0.370)) * vec2(1.0 / 0.108, 1.0 / 0.130);
-  float midCoreMask = exp(-dot(midCoreP, midCoreP) * 2.45) * (0.70 + 0.54 * n1);
-
-  // --- Emitter 2: Asymmetric side vents feeding independent foreground/background tongues ---
-  vec2 leftVent = (w - vec2(-0.135, 0.286)) * vec2(1.0 / 0.068, 1.0 / 0.072);
-  vec2 rightVent = (w - vec2(0.118, 0.282)) * vec2(1.0 / 0.070, 1.0 / 0.074);
-  float ventL = exp(-dot(leftVent, leftVent) * 2.6) * smoothstep(0.30, 0.74, n1);
-  float ventR = exp(-dot(rightVent, rightVent) * 2.5) * smoothstep(0.26, 0.72, n2);
-
-  // --- Emitter 3: Tightly localized ignition ONLY at the inner root of the right driftwood branch! ---
-  float bt = 0.0;
-  float dBr = segDist2(w, vec2(0.135, 0.290), vec2(0.265, 0.195), bt);
-  float brTap = smoothstep(0.05, 0.25, bt) * (1.0 - smoothstep(0.45, 0.95, bt));
-  float brLine = exp(-pow(dBr / 0.018, 2.0)) * brTap * (0.45 + 0.70 * smoothstep(0.28, 0.76, n2));
-  vec2 brKnotP = (w - vec2(0.215, 0.240)) * vec2(1.0 / 0.036, 1.0 / 0.038);
-  float brKnot = exp(-dot(brKnotP, brKnotP) * 2.4) * (0.55 + 0.65 * smoothstep(0.26, 0.74, n1));
-
-  float stokeBoost = 1.0 + uStoke * 0.68;
-  float emitFuel = (coreMask * 1.58 + midCoreMask * 1.12 + ventL * 1.15 + ventR * 1.22 + brLine * 0.72 + brKnot * 0.78) * pulse * stokeBoost;
-  float emitTemp = (coreMask * 1.72 + midCoreMask * 1.22 + ventL * 1.24 + ventR * 1.31 + brLine * 0.82 + brKnot * 0.88) * pulse * stokeBoost;
+  // A small firelighter blooms into the coal bed as nearby wood catches.
+  vec2 core = (w - vec2(0.0, 0.084 + 0.072 * uPower)) / (vec2(0.057, 0.05) + vec2(0.102, 0.129) * uPower);
+  float starter = exp(-dot(core, core) * 2.25) * smoothstep(0.0, 0.05, w.y);
+  float boost = pulse * (1.0 + uStoke * 0.68);
+  float emitFuel = starter * boost * (0.85 + 0.71 * uPower);
+  float emitTemp = starter * boost * (0.91 + 0.76 * uPower);
 
   // Project the hot section of each log into the combustion grid. Cold
   // wood in flight or outside the hearth should not emit its own flame.
@@ -118,11 +94,11 @@ void main() {
     vec2 axis = b.xy - a.xy;
     float t = clamp(dot(w - a.xy, axis) / max(1e-5, dot(axis, axis)), 0.0, 1.0);
     vec3 point = mix(a, b, t);
-    float ignition = smoothstep(0.0, 0.026, uLogB[i].w) * (1.0 - smoothstep(0.6, 1.0, uLogB[i].w));
+    float ignition = smoothstep(0.20, 0.82, uLogPose[i].w) * (1.0 - smoothstep(0.6, 1.0, uLogB[i].w));
     float hot = 1.0 - smoothstep(0.14, 0.34, length(point.xz));
-    float source = 1.0 - smoothstep(uLogA[i].w * 0.6, uLogA[i].w * 1.65, length(w - point.xy));
-    emitFuel += source * hot * ignition * pulse * 0.80;
-    emitTemp += source * hot * ignition * pulse * 0.72;
+    float source = 1.0 - smoothstep(uLogA[i].w * 0.6, uLogA[i].w * 1.72 + 0.017, length(w - point.xy));
+    emitFuel += source * hot * ignition * boost * 0.78;
+    emitTemp += source * hot * ignition * boost * 0.88;
   }
 
   fuel = min(1.42, fuel + emitFuel * uDt * 5.6);
@@ -169,6 +145,7 @@ uniform sampler2D uStateTex;
 uniform float uDt;
 uniform float uStoke;
 uniform float uWindGust;
+${FIREWOOD_UNIFORMS}
 ${SIM_COMMON}
 
 void main() {
@@ -197,15 +174,17 @@ void main() {
 
   vel *= exp(-uDt * 0.64);
 
-  // Vortex shedding around vertical & crossing charred sticks
-  float t1 = 0.0, t2 = 0.0, t3 = 0.0;
-  float dStick1 = segDist2(w, vec2(-0.090, 0.28), vec2(0.038, 0.514), t1);
-  float dStick2 = segDist2(w, vec2(0.015, 0.31), vec2(0.145, 0.488), t2);
-  float dCross = segDist2(w, vec2(-0.251, 0.142), vec2(0.14, 0.348), t3);
-  float stickMask = max(
-    1.0 - smoothstep(0.010, 0.028, dStick1),
-    max(1.0 - smoothstep(0.009, 0.024, dStick2), 1.0 - smoothstep(0.010, 0.026, dCross))
-  );
+  // Project the actual obstructions into the flow, including cold wood.
+  float stickMask = 0.0;
+  for (int i = 0; i < uLogCount; ++i) {
+    vec3 a = uLogA[i].xyz, b = uLogB[i].xyz;
+    vec2 axis = b.xy - a.xy;
+    float t = clamp(dot(w - a.xy, axis) / max(1e-5, dot(axis, axis)), 0.0, 1.0);
+    vec3 point = mix(a, b, t);
+    float r = uLogA[i].w;
+    float block = 1.0 - smoothstep(0.45 * r, r + 0.006, length(w - point.xy));
+    stickMask = max(stickMask, block * (1.0 - smoothstep(0.03, 0.21, abs(point.z))));
+  }
   vel.y *= mix(1.0, 0.78, stickMask);
   vel.x += (w.x > 0.0 ? 1.0 : -1.0) * stickMask * 0.09 * uDt;
 
@@ -421,10 +400,10 @@ export class FireFluidSim {
     this.curl = createRenderTarget(gl, width, height, opts);
     this.divergence = createRenderTarget(gl, width, height, opts);
 
-    this._clearAll();
+    this.clear();
   }
 
-  _clearAll() {
+  clear() {
     const gl = this.gl;
     const all = [...this.vel, ...this.state, ...this.pressure, this.curl, this.divergence];
     gl.clearColor(0, 0, 0, 0);
@@ -458,9 +437,9 @@ export class FireFluidSim {
     return this.vel[0].texture;
   }
 
-  warmUp(steps = 105) {
+  warmUp(firewood, steps = 105) {
     for (let i = 0; i < steps; i++) {
-      this.step(1 / 60, 0.08, 0.35);
+      this.step(1 / 60, 0.08, 0.35, firewood);
     }
   }
 
@@ -487,6 +466,7 @@ export class FireFluidSim {
       gl.uniform1f(p.uniform('uTime'), this.simTime);
       gl.uniform1f(p.uniform('uDt'), stepDt);
       bindFirewood(gl, p, firewood);
+      gl.uniform1f(p.uniform('uPower'), firewood.power);
       gl.uniform1f(p.uniform('uStoke'), stoke);
       this._draw();
       [this.state[0], this.state[1]] = [this.state[1], this.state[0]];
@@ -504,6 +484,7 @@ export class FireFluidSim {
       gl.uniform1f(p.uniform('uTime'), this.simTime);
       gl.uniform1f(p.uniform('uDt'), stepDt);
       gl.uniform1f(p.uniform('uStoke'), stoke);
+      bindFirewood(gl, p, firewood);
       gl.uniform1f(p.uniform('uWindGust'), windGust);
       this._draw();
       [this.vel[0], this.vel[1]] = [this.vel[1], this.vel[0]];

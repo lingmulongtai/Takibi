@@ -6,7 +6,7 @@
  *    emission peaks along crisp folded diffusion-flame reaction sheets & detached flamelets rather than
  *    a solid white blob, preserving 3D internal stick silhouettes and deep fiery transparency.
  * 2. Subtle pyrolysis blue-violet hydrocarbon ignition fringe at the wood-gas base.
- * 3. Tightly localized right-branch root flame (eliminates unnatural detached orange triangle along outer branch).
+ * 3. Live fuel mask from the heated logs and coal bed.
  * 4. Volumetric dual-scattered wood smoke plume rising cleanly above y = 0.44..1.34 with warm fire
  *    under-lighting (Henyey-Greenstein phase) + cool twilight sky & warm sunset horizon scattering.
  */
@@ -54,26 +54,7 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   vec2 ellipXZ = vec2(dXZ.x, dXZ.y * 1.32);
   float rNorm = length(ellipXZ) / max(cylRadius, 0.01);
 
-  // --- 2. TIGHTLY LOCALIZED RIGHT-BRANCH ROOT LICKING FLAME (x = 0.12 .. 0.28 only!) ---
-  float brT = saturate((p.x - 0.105) / 0.401);
-  vec3 brBase = mix(vec3(0.105, 0.325, -0.055), vec3(0.506, -0.044, -0.105), brT);
-  vec3 brBend = vec3(
-    sin(brT * PI * 1.45 + 2.9 * 3.1) * 0.018,
-    sin(brT * PI * 2.1 + 2.9 * 5.7) * 0.018 * 0.45,
-    cos(brT * PI * 1.3 + 2.9 * 2.3) * 0.018 * 0.65
-  ) * sin(brT * PI);
-  vec3 brSpine = brBase + brBend;
-  float brDy = p.y - (brSpine.y + 0.022);
-  float brDz = p.z - (brSpine.z + 0.006);
-  // Strictly confined to inner root where branch touches the central fire (no far-right floating orange triangle!)
-  float brSpanMask = smoothstep(0.12, 0.17, p.x) * smoothFalloff(0.285, 0.195, p.x);
-  float brYMask = smoothstep(-0.032, 0.012, brDy) * smoothFalloff(0.18, 0.02, brDy);
-  float brZDist = abs(brDz) / mix(0.044, 0.028, brT);
-  float inBranch = brSpanMask * brYMask * smoothFalloff(1.30, 0.0, brZDist);
-
-  if (rNorm > 1.42 && inBranch < 0.01) {
-    return vec4(0.0);
-  }
+  if (rNorm > 1.42) return vec4(0.0);
 
   // A rising, sheared coordinate field bends the simulated fronts. Keep
   // adjacent depth slices correlated so folds survive line-of-sight integration.
@@ -97,8 +78,8 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   float height = smoothstep(0.34, 0.96, p.y);
   float foldedRadius = length(vec2(x - spineXZ.x, dXZ.y * 1.38)) / flameRadius;
   float envelope = smoothFalloff(1.29, 0.48, foldedRadius + eddy * 0.3);
-  float flank = max(envelope, inBranch);
-  float depthMask = smoothstep(-0.120, -0.020, p.z + 0.055 * inBranch);
+  float flank = envelope;
+  float depthMask = smoothstep(-0.120, -0.020, p.z);
   float mixture = simA.g * (0.74 + 0.26 * saturate(simB.g)) + simA.a * 0.10;
   // Fold and stretch the fuel jets as they rise. A shared vertical noise
   // field keeps the smaller strands moving with their parent tongue.
@@ -106,7 +87,7 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   float strand = noise2D(jet + vec2(eddy * 1.8, roll)) - 0.5;
   float filament = noise2D(jet * 2.45 + vec2(strand * 1.4, eddy)) - 0.5;
   float folds = 0.83 * strand + 0.37 * eddy + 0.29 * filament;
-  float front = (mixture + folds * (0.84 + lift) + 0.09 * stoke) * flank * depthMask
+  float front = (mixture + folds * (0.84 + lift) + 0.09 * stoke) * flank * depthMask * smoothstep(0.0, 0.28, mixture)
     - (0.40 + 0.14 * height);
   float sheet = smoothFalloff(0.18, 0.0, abs(front - 0.105));
   float shoulder = smoothstep(-0.038, 0.10, front);
