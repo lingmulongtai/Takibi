@@ -16,6 +16,7 @@ export class HearthControls {
     this.pitchInput = byId('pitch');
     this.previous = null;
     this.customPose = false;
+    this.history = [];
     this._lastMapSig = '';
     for (const [id, fuel] of Object.entries(FUELS)) {
       const button = document.createElement('button');
@@ -33,8 +34,18 @@ export class HearthControls {
     byId('fuel-back').onclick = () => this.close();
     byId('place').onclick = () => this.stoke();
     byId('undo').onclick = () => {
+      if (!this.pipeline.firewood.logs.length) return;
       this.pipeline.firewood.logs.pop();
-      if (this.customPose) {
+      const last = this.history.pop();
+      if (last && !this.customPose) {
+        this.x = last.x;
+        this.z = last.z;
+        this.angle.value = last.angle;
+        this.pitchInput.value = last.pitch;
+        this.customPose = true;
+        this._syncBuildMeta();
+        this.draw(true);
+      } else if (this.customPose) {
         this._syncBuildMeta();
         this.draw(true);
       } else {
@@ -114,6 +125,7 @@ export class HearthControls {
     // Park the live fire unchanged, so leaving the editor costs no fuel.
     this.previous = { firewood: this.pipeline.firewood, kind: this.kind };
     this.customPose = false;
+    this.history = [];
     this._lastMapSig = '';
     this.pipeline.setFirewood(new Firewood(this.previous.firewood.heightAt, false));
     this.resetFire(0);
@@ -142,7 +154,9 @@ export class HearthControls {
       if (!this.panel.hidden) this.open(false);
       return wood.add(this.kind);
     }
+    const snapshot = { x: this.x, z: this.z, angle: this.angle.value, pitch: this.pitchInput.value };
     if (wood.add(this.kind, { x: this.x, z: this.z, yaw: this.yaw, pitch: this.pitch })) {
+      this.history.push(snapshot);
       this.customPose = false;
       this.suggest();
     }
