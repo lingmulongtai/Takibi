@@ -56,9 +56,10 @@ function bootstrap() {
 
   let stokeEnergy = 0;
 
-  const triggerStoke = () => {
+  const triggerStoke = () => pipeline.firewood.add();
+  const onLogImpact = (point) => {
     stokeEnergy = Math.min(1.0, stokeEnergy + 0.68);
-    pipeline.triggerSparkBurst(34, true);
+    pipeline.triggerSparkBurst(34, true, point);
     soundscape.triggerStoke();
   };
 
@@ -161,6 +162,8 @@ function bootstrap() {
     const dt = Math.min(0.05, Math.max(0.001, rawDeltaMs * 0.001));
     lastTime = now;
     const elapsed = (now - startTime) * 0.001;
+
+    pipeline.firewood.advance(dt, onLogImpact);
 
     // Smooth exponential decay of manual stoke boost
     stokeEnergy *= Math.exp(-dt * 0.72);

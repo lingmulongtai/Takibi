@@ -54,7 +54,7 @@ export class InteractionController {
     const key = event.key.toLowerCase();
     if (key === ' ') {
       event.preventDefault();
-      this.callbacks.onStoke?.();
+      if (!event.repeat) this.callbacks.onStoke?.();
     } else if (key === 'm') {
       event.preventDefault();
       this.callbacks.onToggleSound?.();

@@ -207,11 +207,12 @@ export class SparkSystem {
     this.activeLimit = Math.min(this.maxSparks, Math.max(24, count));
   }
 
-  burst(count = 20, boosted = false) {
+  burst(count = 20, boosted = false, origin) {
     let spawned = 0;
     for (let i = 0; i < this.activeLimit && spawned < count; i++) {
       if (!this.sparks[i].active) {
         this._spawnInto(this.sparks[i], boosted, 0, boosted || Math.random() < 0.35);
+        if (origin) [this.sparks[i].x, this.sparks[i].y, this.sparks[i].z] = origin;
         spawned++;
       }
     }
