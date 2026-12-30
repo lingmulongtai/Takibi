@@ -76,109 +76,51 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
     return vec4(0.0);
   }
 
-  // Exact conical teepee front-wall containment
-  float teepeeFrontPlaneZ = mix(-0.140, -0.052, saturate((p.y + 0.05) / 0.365));
-  float behindFrontPlanks = smoothstep(teepeeFrontPlaneZ - 0.012, teepeeFrontPlaneZ + 0.022, p.z);
-  float aboveFrontPlanks = smoothstep(0.295, 0.355, p.y);
-  float plankShield = saturate(max(behindFrontPlanks, aboveFrontPlanks) + inBranch * smoothstep(0.13, 0.19, p.x));
-  if (plankShield <= 0.004) return vec4(0.0);
-
-  // --- 3. DUAL-ORTHOGONAL NAVIER-STOKES FLUID RECONSTRUCTION (with smooth plume continuation > 1.08m) ---
-  float simY = min(p.y, FIRE_SIM_MAX.y - 0.018);
+  // A rising, sheared coordinate field bends the simulated fronts. Keep
+  // adjacent depth slices correlated so folds survive line-of-sight integration.
+  float lift = smoothstep(0.12, 0.68, p.y);
+  vec3 flow = p * vec3(10.5, 4.8, 2.1) - vec3(0.0, time * 4.5, 0.0);
+  float roll = noise3D(flow) - 0.5;
+  float eddy = noise3D(flow * 2.23 + vec3(roll * 1.55, 0.0, 7.3)) - 0.5;
+  float shred = noise3D(flow * 4.6 + vec3(eddy * 1.8, roll, 3.2)) - 0.5;
+  float curl = roll * 0.115 + eddy * 0.059 + shred * 0.018;
+  float simY = min(p.y - (eddy * 0.082 + roll * 0.046) * lift, FIRE_SIM_MAX.y - 0.018);
   float aboveSim = smoothstep(FIRE_SIM_MAX.y - 0.08, FIRE_BOX_MAX.y, p.y);
+  float x = p.x + curl * (0.32 + lift) + dXZ.y * 0.19;
+  vec4 simA = textureLod(uFireSimTex, (vec2(x, simY) - FIRE_SIM_MIN) * FIRE_SIM_INV, 0.0);
+  vec2 crossSection = vec2(dXZ.y * 0.95 - x * 0.31, simY - 0.025 + dXZ.y * 0.20);
+  vec4 simB = textureLod(uFireSimTex, (crossSection - FIRE_SIM_MIN) * FIRE_SIM_INV, 0.0);
+  float fusedSmoke = mix(simA.b, simB.b, 0.34);
+  float nMacro = roll + 0.5;
 
-  vec2 simUvA = (vec2(p.x + dXZ.y * 0.14 - aboveSim * 0.04, simY) - FIRE_SIM_MIN) * FIRE_SIM_INV;
-  bool validA = (simUvA.x > 0.004 && simUvA.x < 0.996 && simUvA.y > 0.004 && simUvA.y < 0.996);
-  vec4 simA = validA ? textureLod(uFireSimTex, simUvA, 0.0) : vec4(0.0);
-
-  if (inBranch < 0.02 && simA.g < 0.03 && simA.b < 0.015 && rNorm > 1.12) {
-    return vec4(0.0);
-  }
-
-  float xOrtho = clamp((dXZ.x * 0.30 - dXZ.y * 0.95) * 0.80, -0.155, 0.155);
-  float yOrtho = min(p.y - 0.020 + dXZ.y * 0.07, FIRE_SIM_MAX.y - 0.018);
-  vec2 simUvB = (vec2(xOrtho, yOrtho) - FIRE_SIM_MIN) * FIRE_SIM_INV;
-  bool validB = (simUvB.x > 0.004 && simUvB.x < 0.996 && simUvB.y > 0.004 && simUvB.y < 0.996);
-  vec4 simB = validB ? textureLod(uFireSimTex, simUvB, 0.0) : vec4(0.0);
-
-  float maxSimTemp = max(simA.g, simB.g);
-  float maxSimSmoke = max(simA.b, simB.b);
-  if (maxSimTemp < 0.035 && maxSimSmoke < 0.018) {
-    return vec4(0.0);
-  }
-
-  // --- 4. 3D RISING BILLOWING FOLDS, REACTION SHEETS & SELF-SHADING ---
-  float rise = time * 4.1;
-  vec3 flowScale = vec3(10.5, 4.4, 10.5);
-  vec3 flowShift = vec3(0.0, rise, 0.0);
-  vec3 flowP1 = p * flowScale - flowShift;
-  float nMacro = noise3D(flowP1);
-
-  vec3 heartPos = vec3(0.0, 0.32, 0.006);
-  vec3 toHeart = normalize(heartPos - p + vec3(1e-5));
-  float nTowardHeart = noise3D((p + toHeart * 0.040) * flowScale - flowShift);
-  float billowLight = saturate(0.52 + (nMacro - nTowardHeart) * 2.60);
-
-  vec3 flowP2 = p * vec3(22.0, 9.4, 22.0) - vec3(sin(time * 1.35) * 0.45, rise * 1.65, cos(time * 1.15) * 0.45);
-  float nDetail = noise3D(flowP2 + vec3(nMacro * 1.6));
-
-  // Ridge-sheet filaments carve thin folded reaction-sheet curtains instead of solid blobs!
-  float ridge3D = 1.0 - abs(nMacro * 2.0 - 1.0);
-  float fineRidge = 1.0 - abs(nDetail * 2.0 - 1.0);
-  float reactionSheet = pow(ridge3D, 1.35) * 0.56 + pow(fineRidge, 1.45) * 0.44;
-  float curlRelief = 0.48 + 0.38 * ridge3D + 0.30 * fineRidge;
-
-  float lobeWarp = (nMacro - 0.46) * mix(0.28, 0.68, hNorm) + (nDetail - 0.5) * 0.22;
-  float warpedR = max(0.0, rNorm + lobeWarp);
-  float mainEnv = smoothFalloff(1.18, 0.14, warpedR) * smoothstep(-0.01, 0.035, p.y);
-
-  float geoTemp = sqrt(max(simA.g * simB.g, 0.0));
-  float peakBlend = max(simA.g * 0.88, simB.g * 0.78);
-  float fusedTemp = mix(geoTemp, peakBlend, 0.44 + 0.24 * ridge3D);
-  float fusedFuel = mix(sqrt(max(simA.r * simB.r, 0.0)), max(simA.r, simB.r), 0.42);
-  float fusedReact = 0.55 * simA.a + 0.45 * simB.a;
-  float fusedSmoke = 0.55 * simA.b + 0.45 * simB.b;
-
-  float mainLocalTemp = fusedTemp * (0.34 + 0.86 * mainEnv) * curlRelief + fusedReact * 0.18 * mainEnv;
-  // Above y = 1.02, flame temperature fades cleanly out so ONLY wispy smoke continues upward!
-  mainLocalTemp *= smoothFalloff(1.06, 0.76, p.y);
-
-  float brWave = (nMacro - 0.45) * 0.55 + (nDetail - 0.5) * 0.25;
-  float brEnv = inBranch * smoothFalloff(1.16, 0.08, brZDist + brWave);
-  float brLocalTemp = simA.g * (0.42 + 0.78 * brEnv) * (0.58 + 0.48 * fineRidge);
-
-  float localTemp = max(mainLocalTemp, brLocalTemp) * plankShield;
-  float activeEnv = max(mainEnv, brEnv) * plankShield;
-
-  // Crisp reaction-sheet flame density: thin bright folded tongues with deep translucent valleys
-  float crispFlame = smoothstep(0.23, 0.40, localTemp);
-  float sheetAccent = smoothstep(0.15, 0.28, localTemp) * smoothstep(0.36, 0.86, reactionSheet) * 0.62;
-  // Thin folded sheets let charred branches & interior depth layer clearly instead of blowing out to white
-  float shellFactor = mix(0.54, 1.18, smoothstep(0.22, 0.84, reactionSheet + abs(rNorm - 0.50) * 0.42));
-  float flameDensity = saturate((crispFlame * 0.72 + sheetAccent) * shellFactor) * pow(saturate(activeEnv), 0.54);
-
-  // --- 5. 3D CORE DEPTH, REACTION-SHEET TEMPERATURE & PYROLYSIS BLUE FRINGE ---
-  float heartDist = length((p - heartPos) * vec3(1.02, 0.82, 1.45));
-  float interiorHeart = smoothFalloff(0.24, 0.04, heartDist);
-  float frontShellCool = smoothstep(-0.015, -0.095, p.z - spineXZ.y);
-  float coreDepth = saturate(
-    interiorHeart * (1.0 - frontShellCool * 0.65)
-    + brEnv * smoothFalloff(0.75, 0.15, brZDist) * smoothFalloff(0.10, 0.015, brDy) * 0.28
-  );
+  // A thin reaction zone wraps a less luminous fuel-rich interior. The
+  // transverse slice shapes depth without igniting cold pockets in the front.
+  float height = smoothstep(0.34, 0.96, p.y);
+  float foldedRadius = length(vec2(x - spineXZ.x, dXZ.y * 1.38)) / flameRadius;
+  float envelope = smoothFalloff(1.29, 0.48, foldedRadius + eddy * 0.3);
+  float flank = max(envelope, inBranch);
+  float depthMask = smoothstep(-0.120, -0.020, p.z + 0.055 * inBranch);
+  float mixture = simA.g * (0.74 + 0.26 * saturate(simB.g)) + simA.a * 0.10;
+  // Fold and stretch the fuel jets as they rise. A shared vertical noise
+  // field keeps the smaller strands moving with their parent tongue.
+  vec2 jet = vec2(x * 24.0, p.y * 6.7 - time * 6.2);
+  float strand = noise2D(jet + vec2(eddy * 1.8, roll)) - 0.5;
+  float filament = noise2D(jet * 2.45 + vec2(strand * 1.4, eddy)) - 0.5;
+  float folds = 0.58 * strand + 0.30 * eddy + 0.18 * filament;
+  float front = (mixture + folds * (0.50 + lift) + 0.09 * stoke) * flank * depthMask
+    - (0.34 + 0.16 * height);
+  float sheet = smoothFalloff(0.18, 0.0, abs(front - 0.105));
+  float shoulder = smoothstep(-0.038, 0.10, front);
+  float body = smoothstep(0.08, 0.65, front);
+  float flameDensity = shoulder * (0.06 + 0.74 * sheet + body * 0.30)
+    * smoothFalloff(1.05, 0.91, p.y) * smoothstep(-0.01, 0.06, p.y);
+  float coreDepth = smoothFalloff(0.21, 0.045, length(vec3(p.x, (p.y - 0.32) * 0.74, p.z * 1.35)));
   outCoreDepth = coreDepth;
+  float temp01 = saturate(0.10 + 0.54 * smoothstep(-0.03, 0.53, front)
+    + 0.25 * coreDepth + 0.16 * sheet + 0.10 * eddy);
+  float blueFringe = smoothFalloff(0.19, 0.06, p.y) * smoothstep(0.14, 0.56, simA.r) * sheet;
 
-  float baseTemp = saturate((localTemp - 0.17) / 0.96);
-  float sculptedTemp = baseTemp * mix(0.50, 1.04, billowLight * 0.46 + reactionSheet * 0.28 + coreDepth * 0.34);
-  sculptedTemp += fusedFuel * 0.20 * coreDepth * smoothFalloff(0.58, 0.10, hNorm);
-  float shellCap = mix(0.56, 0.98, smoothstep(0.10, 0.82, coreDepth + billowLight * 0.20));
-  float temp01 = saturate(min(sculptedTemp, shellCap));
-
-  // Subtle CH*/C2* blue-violet pyrolysis radical ignition strictly at low fuel-rich wood base (y < 0.14)
-  float baseHeightMask = smoothFalloff(0.15, 0.01, p.y) * smoothstep(-0.015, 0.025, p.y);
-  float outerFuelFringe = smoothstep(0.15, 0.48, fusedFuel) * smoothstep(0.08, 0.36, temp01) * smoothFalloff(0.58, 0.24, temp01);
-  float blueFringe = saturate(baseHeightMask * outerFuelFringe * (1.0 - frontShellCool * 0.35) * plankShield);
-
-  // --- 6. VOLUMETRIC TWILIGHT WOOD SMOKE PLUME ---
+  // Volumetric twilight wood smoke
   float smokeNoise = noise3D(p * vec3(5.8, 3.4, 5.8) - vec3(time * 0.26, time * 1.55, 0.0));
   float smokeCurl = noise3D(p * vec3(11.5, 6.2, 11.5) - vec3(-time * 0.35, time * 2.1, time * 0.2));
   float smokeWisp = smoothstep(0.22, 0.80, smokeNoise * 0.58 + smokeCurl * 0.28 + nMacro * 0.14);
@@ -241,10 +183,10 @@ void integrateVolumetricFire(
     float blueFringe = field.w;
 
     if (density > 0.004) {
-      vec3 deepVermilion = vec3(0.74, 0.038, 0.001);
-      vec3 richTangerine = vec3(1.0, 0.19, 0.0025);
-      vec3 moltenGold = vec3(1.0, 0.55, 0.026);
-      vec3 incandescentCore = vec3(1.0, 0.94, 0.72);
+      vec3 deepVermilion = vec3(1.0, 0.024, 0.001);
+      vec3 richTangerine = vec3(1.0, 0.105, 0.001);
+      vec3 moltenGold = vec3(1.0, 0.34, 0.009);
+      vec3 incandescentCore = vec3(1.0, 0.78, 0.28);
 
       vec3 emitCol = mix(deepVermilion, richTangerine, smoothstep(0.02, 0.34, temp01));
       emitCol = mix(emitCol, moltenGold, smoothstep(0.34, 0.68, temp01));
@@ -254,12 +196,12 @@ void integrateVolumetricFire(
       vec3 blueFlameCol = vec3(0.16, 0.38, 1.0);
       emitCol = mix(emitCol, blueFlameCol, blueFringe * 0.42);
 
-      float radiance = mix(1.15, 4.0, smoothstep(0.0, 0.58, temp01))
-                     + pow(smoothstep(0.54, 1.0, temp01), 2.35) * (7.2 + 7.8 * coreDepth);
+      float radiance = mix(1.85, 6.2, smoothstep(0.0, 0.58, temp01))
+                     + pow(smoothstep(0.54, 1.0, temp01), 2.35) * (5.4 + 3.6 * coreDepth);
       radiance *= uFireGain * (1.0 + stoke * 0.32);
 
       float opticalWeight = mix(0.64, 0.94, smoothstep(0.05, 0.55, temp01));
-      float sigmaT = density * mix(18.5, 26.5, coreDepth);
+      float sigmaT = density * mix(10.0, 13.0, coreDepth);
       float stepAlpha = 1.0 - exp(-sigmaT * dt);
 
       fireLight += transmittance * emitCol * radiance * stepAlpha * (0.64 + 0.36 * opticalWeight);
@@ -283,7 +225,7 @@ void integrateVolumetricFire(
       vec3 smokeAlbedo = vec3(0.44, 0.47, 0.54);
       vec3 smokeCol = smokeAlbedo * (coolSkyScatter + sunsetScatter) + warmSmokeScatter;
 
-      float sigmaSmoke = smoke * (3.8 + stoke * 1.4);
+      float sigmaSmoke = smoke * (1.7 + stoke * 1.4);
       float smokeAlpha = 1.0 - exp(-sigmaSmoke * dt);
       fireLight += transmittance * smokeCol * smokeAlpha;
       transmittance *= (1.0 - smokeAlpha * 0.78);

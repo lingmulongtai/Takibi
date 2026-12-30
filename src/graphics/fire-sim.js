@@ -92,8 +92,8 @@ void main() {
   float midCoreMask = exp(-dot(midCoreP, midCoreP) * 2.45) * (0.70 + 0.54 * n1);
 
   // --- Emitter 2: Asymmetric side vents feeding independent foreground/background tongues ---
-  vec2 leftVent = (w - vec2(-0.092, 0.305)) * vec2(1.0 / 0.068, 1.0 / 0.072);
-  vec2 rightVent = (w - vec2(0.088, 0.312)) * vec2(1.0 / 0.070, 1.0 / 0.074);
+  vec2 leftVent = (w - vec2(-0.135, 0.286)) * vec2(1.0 / 0.068, 1.0 / 0.072);
+  vec2 rightVent = (w - vec2(0.118, 0.282)) * vec2(1.0 / 0.070, 1.0 / 0.074);
   float ventL = exp(-dot(leftVent, leftVent) * 2.6) * smoothstep(0.30, 0.74, n1);
   float ventR = exp(-dot(rightVent, rightVent) * 2.5) * smoothstep(0.26, 0.72, n2);
 
@@ -106,8 +106,8 @@ void main() {
   float brKnot = exp(-dot(brKnotP, brKnotP) * 2.4) * (0.55 + 0.65 * smoothstep(0.26, 0.74, n1));
 
   float stokeBoost = 1.0 + uStoke * 0.68;
-  float emitFuel = (coreMask * 1.58 + midCoreMask * 1.12 + ventL * 0.74 + ventR * 0.82 + brLine * 0.72 + brKnot * 0.78) * pulse * stokeBoost;
-  float emitTemp = (coreMask * 1.72 + midCoreMask * 1.22 + ventL * 0.82 + ventR * 0.90 + brLine * 0.82 + brKnot * 0.88) * pulse * stokeBoost;
+  float emitFuel = (coreMask * 1.58 + midCoreMask * 1.12 + ventL * 1.15 + ventR * 1.22 + brLine * 0.72 + brKnot * 0.78) * pulse * stokeBoost;
+  float emitTemp = (coreMask * 1.72 + midCoreMask * 1.22 + ventL * 1.24 + ventR * 1.31 + brLine * 0.82 + brKnot * 0.88) * pulse * stokeBoost;
 
   fuel = min(1.42, fuel + emitFuel * uDt * 5.6);
   temp = min(1.64, max(temp, emitTemp * 0.92) + emitTemp * uDt * 3.1);
