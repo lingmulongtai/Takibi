@@ -350,7 +350,7 @@ void main() {
       vec3 refl = reflect(rd, mix(n, vec3(0.0, 1.0, 0.0), 0.78));
       refl.y = max(refl.y, 0.01);
       float wetFres = (0.04 + 0.96 * pow(1.0 - ndvSand, 4.2)) * wetness;
-      ambTerm = mix(ambTerm, evaluateSky(normalize(refl), 0.0) * 0.55, wetFres * 0.48);
+      ambTerm = mix(ambTerm, evaluateSkyBase(normalize(refl), 0.0, false) * 0.55, wetFres * 0.48);
     }
 
     // 2. Static Unit-Flicker Firelight Response (multiplied by dynamic live flicker every frame!)

@@ -54,6 +54,11 @@ export class TakibiPipeline {
     this.frameIndex = 0;
 
     const { gl, caps } = createWebGL2Context(canvas);
+    if (!caps.supportsHalfFloatFBO) {
+      throw new Error(
+        'お使いのブラウザまたは GPU は浮動小数点レンダーターゲット (EXT_color_buffer_float / half_float) に対応していないため、リアルタイム描画を開始できません。',
+      );
+    }
     this.gl = gl;
     this.caps = caps;
 

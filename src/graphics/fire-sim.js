@@ -80,12 +80,14 @@ void main() {
   float n3 = vnoise(w * 30.0 - vec2(uTime * 2.4, uTime * 6.5));
   float pulse = 0.55 + 0.65 * n1 + 0.35 * (n2 - 0.45) + 0.24 * (n3 - 0.5);
 
-  // A small firelighter blooms into the coal bed as nearby wood catches.
-  vec2 core = (w - vec2(0.0, 0.084 + 0.072 * uPower)) / (vec2(0.057, 0.05) + vec2(0.102, 0.129) * uPower);
-  float starter = exp(-dot(core, core) * 2.25) * smoothstep(0.0, 0.05, w.y);
+  // A small firelighter blooms into the coal bed as nearby wood catches,
+  // and settles down to low glowing embers when all logs have burned out.
+  vec2 core = (w - vec2(0.0, 0.072 + 0.084 * uPower)) / (vec2(0.055, 0.042) + vec2(0.104, 0.137) * uPower);
+  float starter = exp(-dot(core, core) * 2.25) * smoothstep(0.0, 0.045, w.y);
+  float emberScale = 0.24 + 0.76 * smoothstep(0.05, 0.45, uPower);
   float boost = pulse * (1.0 + uStoke * 0.68);
-  float emitFuel = starter * boost * (0.85 + 0.71 * uPower);
-  float emitTemp = starter * boost * (0.91 + 0.76 * uPower);
+  float emitFuel = starter * boost * emberScale * (0.85 + 0.71 * uPower);
+  float emitTemp = starter * boost * emberScale * (0.91 + 0.76 * uPower);
 
   // Project the hot section of each log into the combustion grid. Cold
   // wood in flight or outside the hearth should not emit its own flame.

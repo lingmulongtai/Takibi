@@ -143,8 +143,10 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     vec3 skyCool = vec3(0.13, 0.20, 0.38) * skyLevel;
     vec3 skyWarm = mix(vec3(0.20, 0.26, 0.42), vec3(0.38, 0.29, 0.32), uSunsetStrength * 0.55) * skyLevel;
     vec3 ambient = mix(skyCool * 0.36, mix(skyCool, skyWarm, saturate(n.x * 0.5 + 0.5)), skyHem);
-    float coldLift = (1.0 - uPower) * mix(0.028, 0.13, skyLevel);
-    ambient += mix(vec3(0.52, 0.64, 0.88), vec3(0.94, 0.84, 0.76), uSunsetStrength) * coldLift * (0.55 + 0.65 * skyHem);
+    float coldLift = (1.0 - uPower) * mix(0.044, 0.135, skyLevel);
+    float coldRim = (1.0 - uPower) * pow(1.0 - saturate(dot(n, -rd)), 2.6) * mix(0.032, 0.055, skyLevel);
+    vec3 coldTint = mix(vec3(0.54, 0.66, 0.90), vec3(0.94, 0.84, 0.76), uSunsetStrength);
+    ambient += coldTint * (coldLift * (0.55 + 0.65 * skyHem) + coldRim);
     vec3 fire = vec3(1.0, 0.31, 0.046) * flk * uFireGain;
     color = wood * (ambient + fire * (0.15 + 2.15 * diffuse + wrap * 0.6) / (0.16 + 2.4 * dot(toLight, toLight)));
     if (charred > 0.001 && pose.w > 0.001) {
@@ -153,8 +155,9 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     }
   }
 
-  // Contact darkening and broad penumbra from the moving pieces.
-  if (depth > 3.8) return;
+  // Contact darkening and broad penumbra from the moving pieces (smooth distance fade avoids hard 3.8m cutoff).
+  if (depth > 4.2) return;
+  float shadowFade = smoothFalloff(4.2, 3.2, depth);
   float shade = 1.0;
   vec3 shadowTarget = mix(vec3(0.0, 0.9, 0.0), light - p, smoothstep(0.0, 0.18, uPower));
   float targetLen2 = max(0.001, dot(shadowTarget, shadowTarget));
@@ -168,6 +171,6 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     float penumbra = smoothFalloff(0.035 + 0.22 * t, -0.03, gap);
     shade = min(shade, 1.0 - penumbra * mix(0.86, 0.29, smoothstep(0.0, 0.42, t)));
   }
-  color *= mix(0.68 + 0.32 * shade, shade, uPower);
+  color *= mix(1.0, mix(0.68 + 0.32 * shade, shade, uPower), shadowFade);
 }
 `;
