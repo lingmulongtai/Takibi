@@ -29,20 +29,21 @@ float computeCoC(float d) {
 
 vec3 sampleHdr(vec2 uv, out float depth) {
   vec4 s = textureLod(uSceneTex, uv, 0.0);
-  vec3 sp = textureLod(uSparksTex, uv, 0.0).rgb;
   // The depth buffer holds the surface behind a translucent flame. Keep
   // incandescent foreground samples in focus even against distant water.
   float flame = smoothstep(1.15, 1.75, s.r - s.b);
   depth = mix(s.a, 2.08, flame);
-  return s.rgb + sp;
+  return s.rgb;
 }
 
 void main() {
+  // SparkSystem already applies a circle of confusion using particle depth.
+  vec3 sparks = textureLod(uSparksTex, vUv, 0.0).rgb;
   float centerDepth;
   vec3 centerCol = sampleHdr(vUv, centerDepth);
 
   if (uDofTaps <= 0) {
-    fragColor = vec4(centerCol, 1.0);
+    fragColor = vec4(centerCol + sparks, 1.0);
     return;
   }
 
@@ -51,7 +52,7 @@ void main() {
 
   // Skip the gather inside the focal plane.
   if (centerCoC < 0.55) {
-    fragColor = vec4(centerCol, 1.0);
+    fragColor = vec4(centerCol + sparks, 1.0);
     return;
   }
 
@@ -80,7 +81,7 @@ void main() {
     weightSum += w;
   }
 
-  fragColor = vec4(accum / weightSum, 1.0);
+  fragColor = vec4(accum / weightSum + sparks, 1.0);
 }
 `;
 
