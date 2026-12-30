@@ -165,6 +165,11 @@ export class WindAmbienceSynthesizer {
 
       osc.connect(env);
       env.connect(pan);
+      osc.onended = () => {
+        osc.disconnect();
+        env.disconnect();
+        if (i === pulses - 1) pan.disconnect();
+      };
       osc.start(t);
       osc.stop(t + dur + 0.02);
 

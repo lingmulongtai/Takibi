@@ -275,6 +275,12 @@ export class FireSynthesizer {
     filter.connect(gain);
     gain.connect(panner);
     panner.connect(this.woodDestination);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+      panner.disconnect();
+    };
     src.start(now + 0.005);
   }
 
@@ -287,28 +293,33 @@ export class FireSynthesizer {
     const now = this.ctx.currentTime;
     if (this.power < 0.02) {
       this.nextEventTime = now + 0.12;
+      if (this.nextSizzleTime < now + 1.5) this.nextSizzleTime = now + 2.5 + Math.random() * 3.0;
+      if (this.nextCoalTime < now + 3.0) this.nextCoalTime = now + 6.0 + Math.random() * 6.0;
       return;
     }
     if (this.nextEventTime < now - 0.18) {
       this.nextEventTime = now + 0.05;
     }
     const horizon = now + 0.24;
+    // Scale crackle cadence and violent pop probability down gently on low embers
+    const cadenceGap = 1.0 / (0.28 + 0.72 * this.power);
+    const popCutoff = 0.89 + (1.0 - this.power) * 0.095;
 
     while (this.nextEventTime < horizon) {
       const roll = Math.random();
 
       if (roll < 0.56) {
-        this._playImpulse('tick', this.nextEventTime, 0.26 + Math.random() * 0.48);
-        this.nextEventTime += 0.045 + Math.random() * 0.17;
-      } else if (roll < 0.89) {
-        const cluster = Math.random() < 0.50 ? 2 + Math.floor(Math.random() * 3) : 1;
+        this._playImpulse('tick', this.nextEventTime, (0.26 + Math.random() * 0.48) * (0.55 + 0.45 * this.power));
+        this.nextEventTime += (0.045 + Math.random() * 0.17) * cadenceGap;
+      } else if (roll < popCutoff) {
+        const cluster = Math.random() < 0.50 * this.power ? 2 + Math.floor(Math.random() * 3) : 1;
         let t = this.nextEventTime;
         for (let c = 0; c < cluster; c++) {
-          const amp = (0.38 + Math.random() * 0.55) * (c === 0 ? 1.0 : 0.78);
+          const amp = (0.38 + Math.random() * 0.55) * (c === 0 ? 1.0 : 0.78) * (0.5 + 0.5 * this.power);
           this._playImpulse(c > 0 && Math.random() < 0.4 ? 'tick' : 'crackle', t, amp);
           t += 0.022 + Math.random() * 0.072;
         }
-        this.nextEventTime = t + 0.08 + Math.random() * 0.34;
+        this.nextEventTime = t + (0.08 + Math.random() * 0.34) * cadenceGap;
       } else {
         const popAmp = 0.58 + Math.random() * 0.42;
         this._playImpulse('pop', this.nextEventTime, popAmp);
@@ -325,27 +336,31 @@ export class FireSynthesizer {
         if (Math.random() < 0.65) {
           this._playImpulse('crackle', this.nextEventTime + 0.038 + Math.random() * 0.05, 0.45);
         }
-        this.nextEventTime += 0.22 + Math.random() * 0.68;
+        this.nextEventTime += (0.22 + Math.random() * 0.68) * cadenceGap;
       }
     }
 
-    // Schedule intermittent localized wood-sap/steam sizzle swells ("ジュワワ… ピシッ")
+    // Schedule intermittent localized wood-sap/steam sizzle swells ("ジュワワ… ピシッ") only on active flame
     if (now >= this.nextSizzleTime) {
-      const swellStart = now + 0.05;
-      const swellDur = 1.4 + Math.random() * 1.8;
-      const fBase = 2400 + Math.random() * 3200;
-      const peakGain = 0.014 + Math.random() * 0.016;
-      this.sapPan.pan.setValueAtTime((Math.random() * 2 - 1) * 0.38, swellStart);
-      this.sapBP.frequency.setValueAtTime(fBase, swellStart);
-      this.sapBP.frequency.linearRampToValueAtTime(fBase * (1.15 + Math.random() * 0.25), swellStart + swellDur * 0.75);
-      this.sapGain.gain.cancelScheduledValues(swellStart);
-      this.sapGain.gain.setValueAtTime(0.0001, swellStart);
-      this.sapGain.gain.linearRampToValueAtTime(peakGain, swellStart + swellDur * 0.65);
-      this.sapGain.gain.exponentialRampToValueAtTime(0.0001, swellStart + swellDur);
-      if (Math.random() < 0.7) {
-        this._playImpulse('crackle', swellStart + swellDur * 0.68, 0.46 + Math.random() * 0.32);
+      if (this.power > 0.28) {
+        const swellStart = now + 0.05;
+        const swellDur = 1.4 + Math.random() * 1.8;
+        const fBase = 2400 + Math.random() * 3200;
+        const peakGain = 0.014 + Math.random() * 0.016;
+        this.sapPan.pan.setValueAtTime((Math.random() * 2 - 1) * 0.38, swellStart);
+        this.sapBP.frequency.setValueAtTime(fBase, swellStart);
+        this.sapBP.frequency.linearRampToValueAtTime(fBase * (1.15 + Math.random() * 0.25), swellStart + swellDur * 0.75);
+        this.sapGain.gain.cancelScheduledValues(swellStart);
+        this.sapGain.gain.setValueAtTime(0.0001, swellStart);
+        this.sapGain.gain.linearRampToValueAtTime(peakGain, swellStart + swellDur * 0.65);
+        this.sapGain.gain.exponentialRampToValueAtTime(0.0001, swellStart + swellDur);
+        if (Math.random() < 0.7) {
+          this._playImpulse('crackle', swellStart + swellDur * 0.68, 0.46 + Math.random() * 0.32);
+        }
+        this.nextSizzleTime = swellStart + swellDur + 2.8 + Math.random() * 5.2;
+      } else {
+        this.nextSizzleTime = now + 2.2 + Math.random() * 3.0;
       }
-      this.nextSizzleTime = swellStart + swellDur + 2.8 + Math.random() * 5.2;
     }
 
     // Schedule occasional delicate settling charcoal clinks
@@ -399,6 +414,12 @@ export class FireSynthesizer {
     filter.connect(gain);
     gain.connect(panner);
     panner.connect(this.crackleBody);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+      panner.disconnect();
+    };
 
     src.start(when);
   }
