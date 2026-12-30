@@ -111,7 +111,7 @@ vec3 computeSandNormal(vec2 xz, float distToCam, out float ao, out float grainSp
   float hfZ = noise2D((xz + vec2(0.0, epsF)) * 32.0) - noise2D((xz - vec2(0.0, epsF)) * 32.0);
 
   // Crisp discrete quartz sand grains & angled micro-facets (sparkle under firelight)
-  vec2 grainCell = floor(xz * 210.0);
+  vec2 grainCell = floor(rot2(0.63) * xz * 392.0);
   vec2 grainRnd = hash22(grainCell) - 0.5;
   float nGritX = (noise2D((xz + vec2(0.0025, 0.0)) * 148.0) - 0.5) + grainRnd.x * 0.22;
   float nGritZ = (noise2D((xz + vec2(0.0, 0.0025)) * 148.0) - 0.5) + grainRnd.y * 0.22;
@@ -120,9 +120,9 @@ vec3 computeSandNormal(vec2 xz, float distToCam, out float ao, out float grainSp
   float dryMask = smoothFalloff(5.4, 3.8, xz.y);
 
   vec2 grad = field.gb * 1.15;
-  grad += vec2(hmX, hmZ) * 0.52 * mesoFade * dryMask;
-  grad += vec2(hfX, hfZ) * 0.36 * mesoFade * dryMask;
-  grad += vec2(nGritX, nGritZ) * 0.48 * microFade * dryMask;
+  grad += vec2(hmX, hmZ) * 0.31 * mesoFade * dryMask;
+  grad += vec2(hfX, hfZ) * 0.26 * mesoFade * dryMask;
+  grad += vec2(nGritX, nGritZ) * 0.53 * microFade * dryMask;
 
   // Rare tiny crystalline quartz facets tilted toward camera/fire
   float crystalMask = step(0.90, hash12(grainCell + 41.3));
@@ -150,6 +150,36 @@ float orenNayarDiffuse(vec3 n, vec3 l, vec3 v, float roughness) {
   float sinAlpha = sqrt(1.0 - min(ndl, ndv) * min(ndl, ndv));
   float tanBeta = sqrt(1.0 - max(ndl, ndv) * max(ndl, ndv)) / max(max(ndl, ndv), 0.001);
   return ndl * (A + B * cosPhi * sinAlpha * tanBeta);
+}
+
+// Small stones caught in the furrows. Shape, normal, recessed rim and
+// shadow all use the same local ellipse, locked to the beach as the eye moves.
+void beachGravel(vec2 xz, float dist, inout vec3 albedo, inout vec3 normal, inout float ao) {
+  if (dist > 4.8) return;
+  vec2 uv = rot2(0.55) * xz * 13.5;
+  vec2 cell = floor(uv);
+  vec2 seed = hash22(cell);
+  float drift = noise2D(xz * 3.9);
+  float coverage = smoothstep(0.36, 0.81, drift) * 0.40 + 0.045;
+  if (seed.x > coverage) return;
+  vec2 offset = fract(uv) - (0.29 + 0.42 * hash22(cell + 19.2));
+  mat2 spin = rot2(seed.y * TAU);
+  vec2 size = vec2(0.065 + 0.14 * hash12(cell + 0.3), 0.05 + 0.13 * hash12(cell + 4.3));
+  vec2 q = spin * offset / size;
+  float r = length(q) + (noise2D(xz * 240.0) - 0.5) * 0.26;
+  float fade = smoothFalloff(4.8, 2.0, dist);
+  vec2 fall = spin * (rot2(0.55) * normalize(xz + vec2(1e-5)));
+  float shadow = smoothFalloff(1.55, 0.50, length(q - fall * 0.72));
+  float cover = smoothFalloff(1.10, 0.75, r) * fade;
+  vec2 slope = transpose(spin * rot2(0.55)) * q;
+  vec3 chip = normalize(vec3(slope.x, 0.68, slope.y));
+  normal = normalize(mix(normal, chip, cover * 0.88));
+  vec3 rock = mix(vec3(0.022, 0.020, 0.018), vec3(0.17, 0.134, 0.098), seed.y);
+  if (seed.y > 0.87) rock = vec3(0.50, 0.43, 0.34);
+  float rim = smoothFalloff(1.43, 0.85, r);
+  float shade = (1.0 - cover) * fade * max(0.65 * shadow, 0.48 * rim);
+  albedo = mix(albedo * (1.0 - shade), rock, cover);
+  ao *= 1.0 - shade;
 }
 
 // Authentic quartz sand albedo with tiny shell flecks, pebbles, dark wrack line, and wet shore
@@ -208,6 +238,16 @@ void evaluateSandAlbedo(vec2 xz, float distToCam, float wetness, out vec3 albedo
   drySand = mix(drySand, vec3(0.56, 0.55, 0.53), shellDot * 0.52 * microVis);
   drySand = mix(drySand, vec3(0.036, 0.038, 0.046), pebbleDot * 0.48 * microVis);
   drySand = mix(drySand, vec3(0.055, 0.052, 0.056), wrackStone * 0.65);
+
+  // Dark minerals, translucent quartz and lighter crushed shell collect
+  // separately in fine, oblique streaks. Fade out subpixel grain offshore.
+  vec2 uv = rot2(0.63) * xz;
+  float mineral = noise2D(uv * 315.0);
+  float quartz = noise2D(uv * 493.0 + 11.3);
+  float seam = noise2D(vec2(xz.x * 4.3, xz.y * 34.0 + mesoVar * 1.7));
+  float grit = 0.64 * (mineral - 0.5) + 0.55 * (quartz - 0.5) + 0.26 * (seam - 0.5);
+  drySand *= 1.0 + grit * microVis;
+  drySand *= 1.0 - 0.52 * smoothFalloff(0.16, 0.025, mineral) * microVis;
 
   // Wet sand near shoreline turns dramatically darker & specular
   albedo = mix(drySand, drySand * 0.28, wetness);

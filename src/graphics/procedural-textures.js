@@ -338,8 +338,12 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
 
       // Skewed asymmetric wind-blown sand ripples (風紋: steep leeward face, gentle windward slope)
       const warp = noise(u, v, 6.5) * 1.45 + noise(u + 0.51, v + 0.23, 13.0) * 0.55;
-      const ripplePhase = z * 13.5 + x * 2.8 + warp * 3.4;
-      const skewedRipple = Math.sin(ripplePhase + 0.34 * Math.sin(ripplePhase)) * 0.0024;
+      // Broken wind ridges with a sharp lee side and a shallow windward slope.
+      const drift = noise(u + 0.17, v, 24.0);
+      const ripplePhase = z * 41 + x * 8 + warp * 4.8 + drift * 3.1;
+      const ripple = Math.sin(ripplePhase + 0.55 * Math.sin(ripplePhase));
+      const skewedRipple = ripple * (0.0009 + 0.0032 * drift) + 0.0011 * Math.sin(z * 21 - x * 3 + warp * 5);
+      const clumps = (noise(u, v, 165.0) - 0.5) * 0.005 + (noise(u, v, 420.0) - 0.5) * 0.003;
 
       // Subtle natural campfire depression at (0, 0) with gentle hearth lip (avoids harsh ring shadow!)
       const fireR = Math.hypot(x, z);
@@ -347,7 +351,7 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
       const fireRing = 0.006 * Math.exp(-Math.pow((fireR - 0.50) / 0.36, 2.0));
 
       height[row + ix] =
-        slopeTowardSea + (n1 + n2 + n3 + n4) * drySmooth + fireBasin + fireRing;
+        slopeTowardSea + (n1 + n2 + n3 + n4 + clumps) * drySmooth + fireBasin + fireRing;
       rippleGrid[row + ix] = skewedRipple * drySmooth;
       detail[row + ix] = (n3 * 14.0 + n4 * 18.0) * drySmooth;
     }

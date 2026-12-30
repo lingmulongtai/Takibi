@@ -319,6 +319,7 @@ void main() {
     vec3 albedo;
     float specMask;
     evaluateSandAlbedo(p.xz, tHit, wetness, albedo, specMask);
+    beachGravel(p.xz, tHit, albedo, n, sandAO);
 
     float woodAO = 1.0;
     float rSand = length(p.xz);
