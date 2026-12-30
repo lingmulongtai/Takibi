@@ -116,22 +116,25 @@ float mapLogs(vec3 p, bool detailed, out vec3 grainPos) {
   return nearest;
 }
 
-float sdGnarledBranch(vec3 p, vec3 a, vec3 b, float ra, float rb, float crookAmp, float seed) {
-  vec3 pa = p - a;
+// Measure bend in the plane perpendicular to the branch. An axial
+// displacement can exceed the tapered radius and leave a visible gap.
+float sdBranchSimple(vec3 p, vec3 a, vec3 b, float ra, float rb, float crookAmp, float seed) {
   vec3 ba = b - a;
-  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  float invLen2 = 1.0 / dot(ba, ba);
+  float h = clamp(dot(p - a, ba) * invLen2, 0.0, 1.0);
+  vec3 bend = vec3(
+    sin(h * PI * 1.45 + seed * 3.1),
+    sin(h * PI * 2.1 + seed * 5.7) * 0.45,
+    cos(h * PI * 1.3 + seed * 2.3) * 0.65
+  ) * (crookAmp * sin(h * PI));
+  bend -= ba * (dot(bend, ba) * invLen2);
+  return length(p - (a + ba * h + bend)) - mix(ra, rb, h);
+}
 
-  vec3 bendOffset = vec3(
-    sin(h * PI * 1.45 + seed * 3.1) * crookAmp,
-    sin(h * PI * 2.1 + seed * 5.7) * crookAmp * 0.45,
-    cos(h * PI * 1.3 + seed * 2.3) * crookAmp * 0.65
-  ) * sin(h * PI);
-
-  vec3 spine = a + ba * h + bendOffset;
-  float r = mix(ra, rb, h);
-
+float sdGnarledBranch(vec3 p, vec3 a, vec3 b, float ra, float rb, float crookAmp, float seed) {
+  float r = 0.5 * (ra + rb);
   float bark = (noise3D(p * 24.0 + vec3(seed * 7.0)) - 0.5) * mix(0.0050, 0.0106, smoothstep(0.012, 0.036, r));
-  return length(p - spine) - (r + bark);
+  return sdBranchSimple(p, a, b, ra, rb, crookAmp, seed) - bark;
 }
 
 // Asymmetric faceted coastal stones deeply nestled in the perimeter sand
@@ -163,19 +166,6 @@ const float WOOD_BOUND_RADIUS = 1.08;
 
 float woodBoundDist(vec3 p) {
   return length(p - WOOD_BOUND_CENTER) - WOOD_BOUND_RADIUS;
-}
-
-float sdBranchSimple(vec3 p, vec3 a, vec3 b, float ra, float rb, float crookAmp, float seed) {
-  vec3 pa = p - a;
-  vec3 ba = b - a;
-  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-  vec3 bendOffset = vec3(
-    sin(h * PI * 1.45 + seed * 3.1) * crookAmp,
-    sin(h * PI * 2.1 + seed * 5.7) * crookAmp * 0.45,
-    cos(h * PI * 1.3 + seed * 2.3) * crookAmp * 0.65
-  ) * sin(h * PI);
-  vec3 spine = a + ba * h + bendOffset;
-  return length(p - spine) - mix(ra, rb, h);
 }
 
 // The larger pieces cast shadows. Ignore small twigs inside the light source.
@@ -231,8 +221,8 @@ vec2 mapWood(vec3 p) {
     vec3(-0.090, 0.28, -0.100),
     vec3(0.038, 0.514, -0.098),
     0.026,
-    0.011,
-    0.036,
+    0.008,
+    0.019,
     4.1
   );
   float dVertRight = sdGnarledBranch(

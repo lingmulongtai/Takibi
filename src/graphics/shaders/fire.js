@@ -55,9 +55,8 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   float rNorm = length(ellipXZ) / max(cylRadius, 0.01);
 
   // --- 2. TIGHTLY LOCALIZED RIGHT-BRANCH ROOT LICKING FLAME (x = 0.12 .. 0.28 only!) ---
-  float brT = saturate((p.x - 0.125) / 0.44);
-  vec3 brBase = mix(vec2(0.115, 0.320).xyy, vec3(0.575, -0.052, -0.144), brT);
-  brBase.z = mix(-0.055, -0.144, brT);
+  float brT = saturate((p.x - 0.105) / 0.401);
+  vec3 brBase = mix(vec3(0.105, 0.325, -0.055), vec3(0.506, -0.044, -0.105), brT);
   vec3 brBend = vec3(
     sin(brT * PI * 1.45 + 2.9 * 3.1) * 0.018,
     sin(brT * PI * 2.1 + 2.9 * 5.7) * 0.018 * 0.45,
