@@ -1,6 +1,7 @@
 import { COMMON_GLSL, CAMERA_SHARED_GLSL } from './common.js';
 import { SKY_OCEAN_GLSL } from './sky-ocean.js';
 import { SAND_GLSL } from './sand.js';
+import { FIREWOOD_GLSL } from './firewood.js';
 import { WOOD_GLSL } from './wood.js';
 
 /**
@@ -625,6 +626,8 @@ uniform float uStoke;
 uniform float uFireGain;
 uniform float uWindGust;
 
+${FIREWOOD_GLSL}
+
 void main() {
   vec2 fragCoord = vUv * uResolution;
   vec2 ndc = (fragCoord * 2.0 - uResolution) / uResolution.y;
@@ -744,6 +747,7 @@ void main() {
     }
   }
 
+  if (uLogCount > 0) renderFirewood(ro, rd, fireMainPos, flk, sceneDepth, color);
   fragColor = vec4(max(color, vec3(0.0)), sceneDepth);
 }
 `;

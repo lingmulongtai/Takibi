@@ -76,6 +76,9 @@ export class Firewood {
     this.logs = [];
     this.accumulator = 0;
     this.sequence = 0;
+    this.endsA = new Float32Array(MAX_LOGS * 4);
+    this.endsB = new Float32Array(MAX_LOGS * 4);
+    this.poses = new Float32Array(MAX_LOGS * 2);
   }
 
   add() {
@@ -86,7 +89,7 @@ export class Firewood {
     const i = this.sequence++;
     const sign = i % 2 ? -1 : 1;
     const yaw = [0.28, -0.65, 0.88, -0.25, 0.52, -0.98][i % 6];
-    const speed = [1.32, 1.39, 1.18, 1.42, 1.22, 1.36][i % 6];
+    const speed = [1.43, 1.07, 1.36, 1.42, 1.12, 1.48][i % 6];
     const half = 0.185 + 0.022 * Math.sin(i * 3.7);
     const end = s => [sign * 0.155 + s * half * Math.cos(yaw),
       0.98 + s * sign * 0.072, -0.42 + s * half * Math.sin(yaw)];
@@ -108,6 +111,17 @@ export class Firewood {
       this.accumulator -= STEP;
       if (this.logs.length) this.step(onImpact);
     }
+  }
+
+  pack() {
+    this.logs.forEach((log, i) => {
+      this.endsA.set(log.a, i * 4);
+      this.endsA[i * 4 + 3] = log.radius;
+      this.endsB.set(log.b, i * 4);
+      this.endsB[i * 4 + 3] = log.burn;
+      this.poses[i * 2] = log.roll;
+      this.poses[i * 2 + 1] = log.seed;
+    });
   }
 
   step(onImpact) {
@@ -135,7 +149,7 @@ export class Firewood {
           if (y > 0.16) continue;
           const coals = 0.085 * Math.sqrt(Math.max(0, 1 - (x*x + (z+0.038)**2) / 0.061));
           const floor = Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity);
-          const depth = floor + log.radius - y;
+          const depth = floor + log.radius * 0.87 - y;
           if (depth > 0) contact(log, t, null, 0, [0, 1, 0], depth);
         }
         const axis = sub(log.b, log.a);

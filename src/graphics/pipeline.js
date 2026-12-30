@@ -20,6 +20,8 @@ import {
   COMPOSITE_FRAGMENT_SHADER,
 } from './shaders/post.js';
 import { SparkSystem } from './sparks.js';
+import { Firewood } from './firewood.js';
+import { bindFirewood } from './shaders/firewood.js';
 import { FireFluidSim } from './fire-sim.js';
 
 function normalize3(v) {
@@ -80,7 +82,7 @@ export class TakibiPipeline {
 
     // Generate startup GPU procedural textures
     const beach = createBeachTerrainTexture(gl, caps.supportsFloatLinear);
-    this.heightAt = beach.heightAt;
+    this.firewood = new Firewood(beach.heightAt);
     this.textures = {
       noise: createNoiseTexture(gl),
       blueNoise: createBlueNoiseTexture(gl),
@@ -129,8 +131,8 @@ export class TakibiPipeline {
     this.gBufferDirty = true;
   }
 
-  triggerSparkBurst(count = 20, boosted = false) {
-    this.sparks.burst(count, boosted);
+  triggerSparkBurst(count = 20, boosted = false, origin) {
+    this.sparks.burst(count, boosted, origin);
   }
 
   resize(force = false) {
@@ -304,7 +306,8 @@ export class TakibiPipeline {
     }
 
     // Step real-time Navier-Stokes buoyant fire & smoke fluid simulation + 3D spark physics
-    this.fireSim.step(dt, stoke, windGust);
+    this.firewood.pack();
+    this.fireSim.step(dt, stoke, windGust, this.firewood);
     this.sparks.update(dt, time, stoke, windGust);
 
     // --- PASS 1: Opaque Scene (Cached G-Buffer + Live 3D Ocean) ---
@@ -325,6 +328,7 @@ export class TakibiPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.targets.gBuffer.textures[1]);
     gl.uniform1i(sceneProg.uniform('uGFireTex'), 3);
 
+    bindFirewood(gl, sceneProg, this.firewood, true);
     gl.uniform2f(sceneProg.uniform('uResolution'), rw, rh);
     gl.uniform1f(sceneProg.uniform('uTime'), time);
     gl.uniform1f(sceneProg.uniform('uFocal'), this.focal);

@@ -1,3 +1,4 @@
+import { FIREWOOD_UNIFORMS, bindFirewood } from './shaders/firewood.js';
 import { createProgram, createRenderTarget } from './gl-utils.js';
 import { FULLSCREEN_VERTEX_SHADER } from './shaders/common.js';
 
@@ -67,6 +68,7 @@ out vec4 fragColor;
 uniform sampler2D uStateTex;
 uniform float uDt;
 uniform float uStoke;
+${FIREWOOD_UNIFORMS}
 ${SIM_COMMON}
 
 void main() {
@@ -108,6 +110,20 @@ void main() {
   float stokeBoost = 1.0 + uStoke * 0.68;
   float emitFuel = (coreMask * 1.58 + midCoreMask * 1.12 + ventL * 1.15 + ventR * 1.22 + brLine * 0.72 + brKnot * 0.78) * pulse * stokeBoost;
   float emitTemp = (coreMask * 1.72 + midCoreMask * 1.22 + ventL * 1.24 + ventR * 1.31 + brLine * 0.82 + brKnot * 0.88) * pulse * stokeBoost;
+
+  // Project the hot section of each log into the combustion grid. Cold
+  // wood in flight or outside the hearth should not emit its own flame.
+  for (int i = 0; i < uLogCount; i++) {
+    vec3 a = uLogA[i].xyz, b = uLogB[i].xyz;
+    vec2 axis = b.xy - a.xy;
+    float t = clamp(dot(w - a.xy, axis) / max(1e-5, dot(axis, axis)), 0.0, 1.0);
+    vec3 point = mix(a, b, t);
+    float ignition = smoothstep(0.0, 0.026, uLogB[i].w) * (1.0 - smoothstep(0.6, 1.0, uLogB[i].w));
+    float hot = 1.0 - smoothstep(0.14, 0.34, length(point.xz));
+    float source = 1.0 - smoothstep(uLogA[i].w * 0.6, uLogA[i].w * 1.65, length(w - point.xy));
+    emitFuel += source * hot * ignition * pulse * 0.80;
+    emitTemp += source * hot * ignition * pulse * 0.72;
+  }
 
   fuel = min(1.42, fuel + emitFuel * uDt * 5.6);
   temp = min(1.64, max(temp, emitTemp * 0.92) + emitTemp * uDt * 3.1);
@@ -448,7 +464,7 @@ export class FireFluidSim {
     }
   }
 
-  step(dt, stoke = 0, windGust = 0.35) {
+  step(dt, stoke = 0, windGust = 0.35, firewood) {
     const gl = this.gl;
     const stepDt = Math.min(0.024, Math.max(0.004, dt));
     this.simTime += stepDt;
@@ -470,6 +486,7 @@ export class FireFluidSim {
       gl.uniform2f(p.uniform('uTexel'), tx, ty);
       gl.uniform1f(p.uniform('uTime'), this.simTime);
       gl.uniform1f(p.uniform('uDt'), stepDt);
+      bindFirewood(gl, p, firewood);
       gl.uniform1f(p.uniform('uStoke'), stoke);
       this._draw();
       [this.state[0], this.state[1]] = [this.state[1], this.state[0]];
