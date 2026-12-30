@@ -11,7 +11,7 @@ test('gravity precedes a single off-centre impact with the hearth', () => {
   const hits = [];
   const impact = p => hits.push(p);
   sim.add();
-  const log = sim.logs[0];
+  const log = sim.logs.at(-1);
   const start = log.a[1];
   run(sim, 10, 60, impact);
   assert.ok(log.a[1] < start);
@@ -20,7 +20,7 @@ test('gravity precedes a single off-centre impact with the hearth', () => {
   run(sim, 120, 60, impact);
   assert.equal(hits.length, 1);
   assert.ok(hits[0][1] > 0.25);
-  assert.ok(log.b[1] < log.a[1]);
+  assert.ok(Math.abs(log.b[1] - log.a[1]) > 0.005);
   assert.ok(log.burn > 0 && log.radius < log.initialRadius);
 });
 
@@ -40,7 +40,7 @@ test('fixed physics step gives the same trajectory across render rates', () => {
 test('a rod comes to rest at the sampled beach height outside the hearth', () => {
   const sim = new Firewood(() => 0.035);
   sim.add();
-  const log = sim.logs[0];
+  const log = sim.logs.at(-1);
   log.a = [1.0, 0.5, 0];
   log.b = [1.0 + log.length, 0.5, 0];
   log.prevA = [...log.a];
@@ -52,7 +52,7 @@ test('a rod comes to rest at the sampled beach height outside the hearth', () =>
 });
 
 test('added logs support each other and stay constrained under repeated inputs', () => {
-  const sim = new Firewood(() => 0);
+  const sim = new Firewood(() => 0, false);
   for (let i = 0; i < 2; i++) {
     assert.ok(sim.add());
     assert.equal(sim.add(), false);
@@ -66,7 +66,8 @@ test('added logs support each other and stay constrained under repeated inputs',
   const [bottom, top] = sim.logs;
   assert.ok((top.a[1] + top.b[1]) / 2 > bottom.radius * 2);
   for (let i = 0; i < MAX_LOGS * 3; i++) {
-    assert.ok(sim.add());
+    const full = sim.full;
+    assert.equal(sim.add(), !full);
     run(sim, 15);
     assert.ok(sim.logs.length <= MAX_LOGS);
   }
@@ -83,8 +84,10 @@ test('burnout releases the slot and lets another log enter', () => {
   const sim = new Firewood(() => -0.03);
   sim.add();
   run(sim, 120);
-  sim.logs[0].burn = 0.99999;
+  const log = sim.logs.at(-1);
+  log.burn = 0.99999;
+  log.heat = 1;
   run(sim, 2);
-  assert.equal(sim.logs.length, 0);
+  assert.ok(!sim.logs.includes(log));
   assert.ok(sim.add());
 });

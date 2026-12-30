@@ -1,38 +1,56 @@
-import { LOGS, BRANCHES } from './hearth.js';
+import { PILE, FUELS } from './hearth.js';
 
-export const MAX_LOGS = 6;
+// Leave headroom for pieces to fracture even in a full fire.
+export const MAX_LOGS = 32;
+const LOAD_LIMIT = 26;
 const STEP = 1 / 120;
 const clamp = t => Math.max(0, Math.min(t, 1));
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const lerp = (a, b, t) => a.map((x, k) => x + (b[k] - x) * t);
 
-const supports = [...LOGS, ...BRANCHES].map(({base, tip, radius, radii}) => ({
-  a: base, b: tip, radius: radius ? Math.sqrt(radius[0] * radius[1]) : (radii[0] + radii[1]) / 2,
-}));
+function piece(kind, a, b, seed, radius = FUELS[kind].radius) {
+  const length = Math.hypot(...sub(b, a));
+  return {
+    kind, a, b, prevA: [...a], prevB: [...b], length, seed,
+    age: 0, roll: seed * 2.4, spin: 0, initialRadius: radius, radius,
+    burn: 0, heat: 0, load: 0, landed: false, fragment: false,
+    invMass: 1 / (FUELS[kind].density * length * Math.PI * radius * radius),
+  };
+}
 
 // A rigid rod is represented by two equal masses and a length constraint.
 // Distribute corrections by the contact's lever arm, so off-centre hits rotate it.
 function contact(a, t, b, u, normal, depth) {
-  const mobile = b?.prevA;
-  const weight = t*t + (1-t)*(1-t) + (mobile ? u*u + (1-u)*(1-u) : 0);
+  const ratio = b ? b.invMass / a.invMass : 0;
+  const weight = t*t + (1-t)*(1-t) + ratio * (u*u + (1-u)*(1-u));
   const point = lerp(a.a, a.b, t);
   const motion = sub(point, lerp(a.prevA, a.prevB, t));
-  if (mobile) {
+  if (b) {
     const other = sub(lerp(b.a, b.b, u), lerp(b.prevA, b.prevB, u));
     for (let k = 0; k < 3; k++) motion[k] -= other[k];
   }
   const approach = dot(motion, normal);
   const tangent = motion.map((v, k) => v - normal[k] * approach);
-  const grip = Math.min(1, 0.68 * depth / (Math.hypot(...tangent) + 1e-8));
+  const grip = Math.min(1, 0.84 * depth / (Math.hypot(...tangent) + 1e-8));
   const bounce = approach < -0.45 * STEP ? -approach * 0.13 : 0;
   for (let k = 0; k < 3; k++) {
     const delta = ((depth + bounce) * normal[k] - grip * tangent[k]) / weight;
     a.a[k] += delta * (1 - t);
     a.b[k] += delta * t;
-    if (mobile) {
-      b.a[k] -= delta * (1 - u);
-      b.b[k] -= delta * u;
+    if (b) {
+      b.a[k] -= delta * ratio * (1 - u);
+      b.b[k] -= delta * ratio * u;
+    }
+  }
+  if (b) {
+    // A load near mid-span weakens a charred bridge more than one at its ends.
+    const lower = normal[1] > 0 ? b : a;
+    const arm = lower === b ? u : t;
+    lower.load += Math.abs(normal[1]) * depth * 4 * arm * (1 - arm);
+    if (!b.landed) {
+      b.landed = true;
+      b.impact = point.map((v, k) => v - normal[k] * a.radius);
     }
   }
   if (!a.landed) {
@@ -43,6 +61,12 @@ function contact(a, t, b, u, normal, depth) {
 
 // Closest pair on two finite capsule axes, including parallel and end-on hits.
 function collide(a, b) {
+  // Reject disjoint bounds before doing any closest-point arithmetic.
+  const r = a.radius + b.radius;
+  for (let k = 0; k < 3; k++) {
+    if (Math.min(a.a[k], a.b[k]) > Math.max(b.a[k], b.b[k]) + r ||
+        Math.min(b.a[k], b.b[k]) > Math.max(a.a[k], a.b[k]) + r) return;
+  }
   const x = sub(a.b, a.a), y = sub(b.b, b.a), d = sub(a.a, b.a);
   const xx = dot(x, x), yy = dot(y, y), xy = dot(x, y);
   const dx = dot(d, x), dy = dot(d, y);
@@ -53,7 +77,6 @@ function collide(a, b) {
   const nx = d[0] + t*x[0] - u*y[0];
   const ny = d[1] + t*x[1] - u*y[1];
   const nz = d[2] + t*x[2] - u*y[2];
-  const r = a.radius + b.radius;
   const d2 = nx*nx + ny*ny + nz*nz;
   if (d2 >= r*r) return;
   const dist = Math.sqrt(d2);
@@ -70,38 +93,80 @@ function integrate(p, prev) {
   p[1] -= 9.81 * STEP * STEP;
 }
 
+// Cut a burnt beam without giving its fragments a spurious separation impulse.
+// Both endpoints inherit the parent velocity field, including rotation.
+function fracture(log, t) {
+  const gap = log.radius / log.length;
+  return [[0, t - gap], [t + gap, 1]].map(([lo, hi]) => {
+    const part = piece(log.kind, lerp(log.a, log.b, lo), lerp(log.a, log.b, hi),
+      log.seed, log.initialRadius);
+    part.prevA = lerp(log.prevA, log.prevB, lo);
+    part.prevB = lerp(log.prevA, log.prevB, hi);
+    Object.assign(part, { fragment: true, landed: true, burn: log.burn, heat: log.heat,
+      radius: log.radius, roll: log.roll, age: log.age });
+    return part;
+  });
+}
+
 export class Firewood {
-  constructor(heightAt) {
+  constructor(heightAt, lit = true) {
     this.heightAt = heightAt;
     this.logs = [];
+    this.lit = lit;
+    this.power = lit ? 1 : 0;
     this.accumulator = 0;
     this.sequence = 0;
     this.endsA = new Float32Array(MAX_LOGS * 4);
     this.endsB = new Float32Array(MAX_LOGS * 4);
-    this.poses = new Float32Array(MAX_LOGS * 2);
+    this.poses = new Float32Array(MAX_LOGS * 4);
+    if (!lit) return;
+    this.logs = PILE.map(([kind, a, b, radius, burn], i) => {
+      const log = piece(kind, [...a], [...b], 1.1 + i * 1.3, radius);
+      return Object.assign(log, { landed: true, burn, heat: 1, radius: radius * Math.sqrt(1 - burn) });
+    });
+    // Let gravity find a load-bearing arrangement before showing the scene.
+    for (let i = 0; i < 110; i++) {
+      this.solve();
+      // Initial overlaps are layout corrections, not launch velocities.
+      if (i < 15) for (const log of this.logs) {
+        log.prevA = [...log.a];
+        log.prevB = [...log.b];
+      }
+    }
   }
 
-  add() {
-    const last = this.logs.at(-1);
-    if (last && last.age < 0.18) return false;
-    // Clear the oldest spent fuel first when the hearth is full.
-    if (this.logs.length === MAX_LOGS) this.logs.shift();
+  get full() { return this.logs.length >= LOAD_LIMIT; }
+
+  ignite() {
+    if (this.lit || !this.logs.length) return false;
+    this.lit = true;
+    this.power = 0.07;
+    return true;
+  }
+
+  add(kind = 'pine', placement) {
+    if (this.full || this.logs.some(l => !l.landed && l.age < 0.18)) return false;
+    const fuel = FUELS[kind];
     const i = this.sequence++;
     const sign = i % 2 ? -1 : 1;
-    const yaw = [0.28, -0.65, 0.88, -0.25, 0.52, -0.98][i % 6];
+    const yaw = placement?.yaw ?? [0.28, -0.65, 0.88, -0.25, 0.52, -0.98][i % 6];
     const speed = [1.43, 1.07, 1.36, 1.42, 1.12, 1.48][i % 6];
-    const half = 0.185 + 0.022 * Math.sin(i * 3.7);
-    const end = s => [sign * 0.155 + s * half * Math.cos(yaw),
-      0.98 + s * sign * 0.072, -0.42 + s * half * Math.sin(yaw)];
-    const a = end(-1), b = end(1);
-    const previous = (p, s) => [p[0] + sign * 0.48 * STEP,
-      p[1] + (0.42 + s * sign * 0.29) * STEP, p[2] - speed * STEP];
-    const radius = 0.039 + 0.004 * Math.cos(i * 2.3);
-    this.logs.push({
-      a, b, prevA: previous(a, -1), prevB: previous(b, 1),
-      length: Math.hypot(...sub(a, b)), radius, initialRadius: radius,
-      age: 0, burn: 0, roll: i * 2.4, spin: sign * 3.2, seed: i % 97 + 1,
-    });
+    const half = fuel.length * (placement ? 0.5 : 0.47 + 0.04 * Math.sin(i * 3.7));
+    const top = this.logs.reduce((y, l) => Math.max(y, Math.max(l.a[1], l.b[1]) + l.radius), 0.09);
+    const end = s => placement
+      ? [placement.x + s * half * Math.cos(yaw), top + fuel.radius + 0.035,
+         placement.z + s * half * Math.sin(yaw)]
+      : [sign * 0.155 + s * half * Math.cos(yaw), Math.max(0.98, top + 0.18) + s * sign * 0.072,
+         -0.42 + s * half * Math.sin(yaw)];
+    const log = piece(kind, end(-1), end(1), i % 97 + 1);
+    if (!placement) {
+      const previous = (p, s) => [p[0] + sign * 0.48 * STEP,
+        p[1] + (0.42 + s * sign * 0.29) * STEP, p[2] - speed * STEP];
+      log.prevA = previous(log.a, -1);
+      log.prevB = previous(log.b, 1);
+      log.spin = sign * 3.2;
+    }
+    this.logs.push(log);
     return true;
   }
 
@@ -109,7 +174,7 @@ export class Firewood {
     this.accumulator += Math.min(dt, 0.1);
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
-      if (this.logs.length) this.step(onImpact);
+      this.step(onImpact);
     }
   }
 
@@ -119,33 +184,25 @@ export class Firewood {
       this.endsA[i * 4 + 3] = log.radius;
       this.endsB.set(log.b, i * 4);
       this.endsB[i * 4 + 3] = log.burn;
-      this.poses[i * 2] = log.roll;
-      this.poses[i * 2 + 1] = log.seed;
+      this.poses.set([log.roll, log.seed, FUELS[log.kind].material, log.heat], i * 4);
     });
   }
 
-  step(onImpact) {
+  solve() {
     for (const log of this.logs) {
-      log.age += STEP;
+      log.load = 0;
       integrate(log.a, log.prevA);
       integrate(log.b, log.prevB);
-      log.roll += log.spin * STEP;
-      if (log.landed) {
-        log.spin *= 0.91;
-        const x = (log.a[0] + log.b[0]) * 0.5, z = (log.a[2] + log.b[2]) * 0.5;
-        const heat = clamp(1.25 - Math.hypot(x, z) * 2.5);
-        log.burn += STEP * (0.3 + 0.7 * heat) / 95;
-        log.radius = log.initialRadius * Math.sqrt(Math.max(0, 1 - log.burn));
-      }
     }
     for (let pass = 0; pass < 5; pass++) {
       for (let i = 0; i < this.logs.length; i++) {
         const log = this.logs[i];
-        for (const support of supports) collide(log, support);
         for (let j = 0; j < i; j++) collide(log, this.logs[j]);
-        for (let k = 0; k <= 4; k++) {
+        if (Math.min(log.a[1], log.b[1]) < 0.17) for (let k = 0; k <= 4; k++) {
           const t = k * 0.25;
-          const [x, y, z] = lerp(log.a, log.b, t);
+          const y = log.a[1] + t * (log.b[1] - log.a[1]);
+          const x = log.a[0] + t * (log.b[0] - log.a[0]);
+          const z = log.a[2] + t * (log.b[2] - log.a[2]);
           if (y > 0.16) continue;
           const coals = 0.085 * Math.sqrt(Math.max(0, 1 - (x*x + (z+0.038)**2) / 0.061));
           const floor = Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity);
@@ -160,14 +217,47 @@ export class Firewood {
         }
       }
     }
-    for (const log of this.logs) {
+  }
+
+  step(onImpact) {
+    this.solve();
+    let output = 0;
+    for (let i = this.logs.length - 1; i >= 0; i--) {
+      const log = this.logs[i];
+      log.age += STEP;
+      log.roll += log.spin * STEP;
+      if (log.landed) log.spin *= 0.91;
       if (log.impact) {
-        onImpact?.(log.impact);
+        if (this.lit) onImpact?.(log.impact, 'land');
         log.impact = null;
       }
+      if (!this.lit || !log.landed) continue;
+
+      const fuel = FUELS[log.kind];
+      // Project the ember bed centre onto the beam to locate the hottest span.
+      const [dx, , dz] = sub(log.b, log.a);
+      const t = clamp(-(dx * log.a[0] + dz * log.a[2]) / (dx * dx + dz * dz + 1e-8));
+      const hot = lerp(log.a, log.b, t);
+      const exposure = clamp(1.36 - Math.hypot(hot[0], hot[2]) * 3.1 - Math.max(0, hot[1] - 0.34));
+      log.heat = clamp(log.heat + STEP * (exposure * (0.54 + 0.75 * this.power) /
+        fuel.ignition - (1 - exposure) * 0.045));
+      const flame = clamp((log.heat - 0.24) * 1.6);
+      output += exposure * flame * Math.min(1, log.length / 0.32) * clamp((1 - log.burn) * 3);
+      log.burn += STEP * flame * (0.34 + 0.66 * exposure) / fuel.duration;
+      if (log.burn >= 1) {
+        this.logs.splice(i, 1);
+        continue;
+      }
+      log.radius = log.initialRadius * Math.sqrt(1 - log.burn);
+      const weakness = log.burn + 0.16 * clamp(log.load / 0.0015);
+      if (!log.fragment && log.length > 0.22 && weakness > 0.74 && this.logs.length < MAX_LOGS) {
+        const cut = Math.max(0.32, Math.min(t, 0.68));
+        this.logs.splice(i, 1, ...fracture(log, cut));
+        onImpact?.(lerp(log.a, log.b, cut), 'break');
+      }
     }
-    for (let i = this.logs.length - 1; i >= 0; i--) {
-      if (this.logs[i].burn >= 1) this.logs.splice(i, 1);
-    }
+    // Keep a small bed of embers available to relight fresh wood.
+    const target = this.lit ? 0.14 + 0.86 * (1 - Math.exp(-output * 0.68)) : 0;
+    this.power += (target - this.power) * STEP * (target > this.power ? 1.8 : 0.54);
   }
 }
