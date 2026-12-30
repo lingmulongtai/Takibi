@@ -110,6 +110,7 @@ function bootstrap() {
         controls.setResolutionReadout(quality.label, pipeline.renderWidth, pipeline.renderHeight);
       }
     },
+    onZenHide: () => hearth?.closeIfNotBuilding(),
   });
 
   controls.setResolutionReadout(quality.label, pipeline.renderWidth, pipeline.renderHeight);
@@ -122,6 +123,7 @@ function bootstrap() {
   const interaction = new InteractionController(canvas, {
     onUserActivity: () => controls.notifyActivity(),
     onCanvasTap: ({ nearFire }) => {
+      if (controls.wasPanelJustDismissed()) return;
       if (!pipeline.firewood.lit) {
         if (nearFire) triggerStoke();
         return;
@@ -158,10 +160,25 @@ function bootstrap() {
   let fpsFrameCount = 0;
   let fpsLastCheck = startTime;
   let rafId = null;
+  let contextLost = false;
+
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    contextLost = true;
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    showFallbackError('GPU コンテキストが中断されました。ページを再読み込みすると再開できます。');
+  });
+
+  canvas.addEventListener('webglcontextrestored', () => {
+    window.location.reload();
+  });
 
   function frame(now) {
     rafId = null;
-    if (document.hidden) return;
+    if (document.hidden || contextLost) return;
 
     // Frame pacing prevents 120Hz+ ProMotion displays from doubling GPU load unnecessarily
     const minFrameMs = quality.targetFps ? 1000 / quality.targetFps - 1.5 : 0;
@@ -217,7 +234,7 @@ function bootstrap() {
 
   // Pause GPU rendering cleanly while tab is hidden (Web Audio continues smoothly in background!)
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && rafId === null) {
+    if (!document.hidden && !contextLost && rafId === null) {
       lastTime = performance.now();
       fpsLastCheck = lastTime;
       fpsFrameCount = 0;

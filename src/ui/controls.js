@@ -9,6 +9,7 @@ export class ControlsController {
     this.drawerOpen = false;
     this.zenHidden = false;
     this.idleTimer = null;
+    this._panelDismissedAt = 0;
 
     this.els = {
       soundPrompt: document.getElementById('sound-prompt'),
@@ -95,12 +96,13 @@ export class ControlsController {
       });
     }
 
-    // Dismiss settings drawer when clicking outside HUD or pressing Escape
-    document.addEventListener('click', (event) => {
+    // Dismiss settings drawer on outside pointerdown so clicking canvas doesn't also stoke the fire
+    document.addEventListener('pointerdown', (event) => {
       if (this.drawerOpen && this.els.hud && !this.els.hud.contains(event.target)) {
+        this.markPanelDismissed();
         this.setDrawerOpen(false);
       }
-    });
+    }, true);
 
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.drawerOpen) {
@@ -174,12 +176,21 @@ export class ControlsController {
     }
   }
 
+  markPanelDismissed() {
+    this._panelDismissedAt = performance.now();
+  }
+
+  wasPanelJustDismissed() {
+    return performance.now() - this._panelDismissedAt < 320;
+  }
+
   toggleZen() {
     if (document.body.classList.contains('building')) return;
     this.zenHidden = !this.zenHidden;
     document.body.classList.toggle('ui-hidden', this.zenHidden);
     if (this.zenHidden) {
       this.setDrawerOpen(false);
+      this.handlers.onZenHide?.();
     } else {
       this.notifyActivity();
     }

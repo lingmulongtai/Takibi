@@ -150,6 +150,9 @@ body.ui-hidden .hud {
 
 .hud__panel {
   width: min(320px, calc(100vw - 32px));
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 16px 18px;
   border-radius: 20px;
   background: rgba(14, 18, 32, 0.72);
@@ -164,6 +167,10 @@ body.ui-hidden .hud {
 
 .hud__panel[hidden] {
   display: none;
+}
+
+.drawer__secondary {
+  display: contents;
 }
 
 .drawer__section {
@@ -389,6 +396,13 @@ body.building .fuel-panel {
 #layout-map { width: 100%; cursor: crosshair; touch-action: none; border-radius: 12px; }
 #undo { justify-self: start; }
 .layout-actions .pill { height: 36px; font-size: 13px; }
+button:focus-visible,
+#layout-map:focus-visible,
+input[type="range"]:focus-visible {
+  outline: 2px solid rgba(255, 186, 120, 0.85);
+  outline-offset: 2px;
+}
+
 button:disabled { opacity: 0.42; cursor: default; }
 @media (max-width: 560px) {
   body.building .brand { display: none; }
@@ -403,6 +417,69 @@ button:disabled { opacity: 0.42; cursor: default; }
   body.building .fuel-panel { inset-inline: 22px auto; top: 82px; max-height: calc(100dvh - 94px); }
 }
 @media (max-height: 630px) {
-  body.building .fuel-panel { inset-inline: 10px auto; top: 10px; max-height: calc(100dvh - 20px); }
+  body.building .brand { display: none; }
+  body.building .fuel-panel {
+    inset-inline: max(10px, env(safe-area-inset-left)) auto;
+    top: max(10px, env(safe-area-inset-top));
+    max-height: calc(100dvh - max(20px, env(safe-area-inset-top) + env(safe-area-inset-bottom) + 12px));
+  }
   .layout-tools { grid-template-columns: 106px 1fr; }
+}
+@media (max-height: 540px) {
+  .hud {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+  .start-build {
+    bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px));
+  }
+  #settings-drawer {
+    max-height: calc(100dvh - 70px);
+    padding: 12px 14px;
+  }
+  #settings-drawer .drawer__section {
+    gap: 7px;
+  }
+  #settings-drawer .drawer__divider {
+    margin: 9px 0;
+  }
+}
+@media (max-height: 540px) and (min-width: 540px) {
+  #settings-drawer:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    column-gap: 16px;
+    align-items: start;
+    width: min(540px, calc(100vw - 24px));
+  }
+  #settings-drawer .drawer__divider--primary {
+    display: none;
+  }
+  #settings-drawer .drawer__secondary {
+    display: flex;
+    flex-direction: column;
+  }
+}
+@media (max-height: 500px) and (min-width: 560px) {
+  body.building .fuel-panel {
+    width: min(304px, calc(48vw - 14px));
+    padding: 8px 12px 10px;
+  }
+  body.building #fuel-options {
+    margin: 5px 0;
+    gap: 4px;
+  }
+  body.building .layout-tools {
+    grid-template-columns: 90px 1fr;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  body.building .layout-actions {
+    gap: 8px;
+    margin-top: 8px;
+  }
+  body.building .layout-actions .pill {
+    height: 32px;
+    font-size: 12px;
+  }
 }

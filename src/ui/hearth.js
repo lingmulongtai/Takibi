@@ -64,7 +64,10 @@ export class HearthControls {
     });
     document.addEventListener('pointerdown', event => {
       if (!this.previous && !this.panel.hidden && !this.panel.contains(event.target)
-          && !byId('btn-fuel').contains(event.target)) this.open(false);
+          && !byId('btn-fuel').contains(event.target)) {
+        this.controls.markPanelDismissed?.();
+        this.open(false);
+      }
     });
   }
 
@@ -145,10 +148,16 @@ export class HearthControls {
   get pitch() { return Number(this.pitchInput.value) * Math.PI / 180; }
   get yaw() { return Number(this.angle.value) * Math.PI / 180; }
 
+  closeIfNotBuilding() {
+    if (!this.previous && !this.panel.hidden) this.open(false);
+  }
+
   position(event) {
     const rect = this.map.getBoundingClientRect();
-    this.x = clamp(((event.clientX - rect.left) / rect.width - 0.5) * 0.96);
-    this.z = clamp((0.5 - (event.clientY - rect.top) / rect.height) * 0.96);
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    this.x = clamp(((event.clientX - rect.left) / w - 0.5) * 0.96);
+    this.z = clamp((0.5 - (event.clientY - rect.top) / h) * 0.96);
     this.draw();
   }
 

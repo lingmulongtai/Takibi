@@ -101,42 +101,44 @@
             </label>
           </div>
 
-          <div class="drawer__divider"></div>
+          <div class="drawer__divider drawer__divider--primary"></div>
 
-          <div class="drawer__section">
-            <div class="drawer__header">
-              <span class="drawer__heading">空の時間</span>
+          <div class="drawer__secondary">
+            <div class="drawer__section">
+              <div class="drawer__header">
+                <span class="drawer__heading">空の時間</span>
+              </div>
+              <div class="pill-group" role="group" aria-label="空の時間帯">
+                <button type="button" class="pill is-active" data-mood="twilight" aria-pressed="true">
+                  黄昏
+                </button>
+                <button type="button" class="pill" data-mood="bluehour" aria-pressed="false">
+                  藍時
+                </button>
+                <button type="button" class="pill" data-mood="night" aria-pressed="false">
+                  夜更け
+                </button>
+              </div>
             </div>
-            <div class="pill-group" role="radiogroup" aria-label="空の時間帯">
-              <button type="button" class="pill is-active" data-mood="twilight" aria-pressed="true">
-                黄昏
-              </button>
-              <button type="button" class="pill" data-mood="bluehour" aria-pressed="false">
-                藍時
-              </button>
-              <button type="button" class="pill" data-mood="night" aria-pressed="false">
-                夜更け
-              </button>
-            </div>
-          </div>
 
-          <div class="drawer__divider"></div>
+            <div class="drawer__divider"></div>
 
-          <div class="drawer__section">
-            <div class="drawer__header">
-              <span class="drawer__heading">画質</span>
-              <span class="drawer__hint" id="resolution-readout">High</span>
-            </div>
-            <div class="pill-group" role="radiogroup" aria-label="描画品質">
-              <button type="button" class="pill" data-quality="ultra" aria-pressed="false">
-                Ultra
-              </button>
-              <button type="button" class="pill is-active" data-quality="high" aria-pressed="true">
-                High
-              </button>
-              <button type="button" class="pill" data-quality="balanced" aria-pressed="false">
-                Balanced
-              </button>
+            <div class="drawer__section">
+              <div class="drawer__header">
+                <span class="drawer__heading">画質</span>
+                <span class="drawer__hint" id="resolution-readout">High</span>
+              </div>
+              <div class="pill-group" role="group" aria-label="描画品質">
+                <button type="button" class="pill" data-quality="ultra" aria-pressed="false">
+                  Ultra
+                </button>
+                <button type="button" class="pill is-active" data-quality="high" aria-pressed="true">
+                  High
+                </button>
+                <button type="button" class="pill" data-quality="balanced" aria-pressed="false">
+                  Balanced
+                </button>
+              </div>
             </div>
           </div>
         </div>
