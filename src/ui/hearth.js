@@ -15,10 +15,13 @@ export class HearthControls {
     this.angle = byId('angle');
     this.pitchInput = byId('pitch');
     this.previous = null;
+    this.customPose = false;
+    this._lastMapSig = '';
     for (const [id, fuel] of Object.entries(FUELS)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'pill';
+      button.setAttribute('role', 'radio');
       button.dataset.fuel = id;
       button.textContent = fuel.label;
       button.addEventListener('click', () => this.select(id));
@@ -31,7 +34,12 @@ export class HearthControls {
     byId('place').onclick = () => this.stoke();
     byId('undo').onclick = () => {
       this.pipeline.firewood.logs.pop();
-      this.suggest();
+      if (this.customPose) {
+        this._syncBuildMeta();
+        this.draw(true);
+      } else {
+        this.suggest();
+      }
     };
     byId('ignite').onclick = () => {
       if (!this.pipeline.firewood.ignite()) return;
@@ -39,9 +47,12 @@ export class HearthControls {
       this.pipeline.triggerSparkBurst(8, false, [0, 0.09, 0]);
       this.close();
     };
-    this.angle.oninput = this.pitchInput.oninput = () => this.draw();
+    this.angle.oninput = this.pitchInput.oninput = () => {
+      this.customPose = true;
+      this.draw(true);
+    };
     byId('btn-settings').addEventListener('click', () => {
-      if (!this.panel.hidden) this.open(false);
+      if (!this.previous && !this.panel.hidden) this.open(false);
     }, true);
     this.map.onpointerdown = event => {
       this.map.setPointerCapture(event.pointerId);
@@ -55,12 +66,13 @@ export class HearthControls {
       const delta = offsets[event.key];
       if (!delta) return;
       event.preventDefault();
+      this.customPose = true;
       this.x = clamp(this.x + delta[0] * 0.01);
       this.z = clamp(this.z + delta[1] * 0.01);
-      this.draw();
+      this.draw(true);
     };
     document.addEventListener('keydown', event => {
-      if (!this.panel.hidden && event.key === 'Escape') this.close();
+      if (!this.panel.hidden && event.key === 'Escape' && !this.controls.drawerOpen) this.close();
     });
     document.addEventListener('pointerdown', event => {
       if (!this.previous && !this.panel.hidden && !this.panel.contains(event.target)
@@ -80,9 +92,9 @@ export class HearthControls {
     for (const button of byId('fuel-options').children) {
       const active = button.dataset.fuel === kind;
       button.classList.toggle('is-active', active);
-      button.setAttribute('aria-pressed', String(active));
+      button.setAttribute('aria-checked', String(active));
     }
-    if (this.previous) this.draw();
+    if (this.previous) this.draw(true);
   }
 
   open(show) {
@@ -101,6 +113,8 @@ export class HearthControls {
   begin() {
     // Park the live fire unchanged, so leaving the editor costs no fuel.
     this.previous = { firewood: this.pipeline.firewood, kind: this.kind };
+    this.customPose = false;
+    this._lastMapSig = '';
     this.pipeline.setFirewood(new Firewood(this.previous.firewood.heightAt, false));
     this.resetFire(0);
     this.open(true);
@@ -128,7 +142,17 @@ export class HearthControls {
       if (!this.panel.hidden) this.open(false);
       return wood.add(this.kind);
     }
-    if (wood.add(this.kind, { x: this.x, z: this.z, yaw: this.yaw, pitch: this.pitch })) this.suggest();
+    if (wood.add(this.kind, { x: this.x, z: this.z, yaw: this.yaw, pitch: this.pitch })) {
+      this.customPose = false;
+      this.suggest();
+    }
+  }
+
+  _syncBuildMeta() {
+    const n = this.pipeline.firewood.logs.length;
+    byId('fuel-title').textContent = '薪を組む　' + n + '本';
+    byId('ignite').disabled = byId('undo').disabled = n === 0;
+    byId('place').disabled = this.pipeline.firewood.full;
   }
 
   suggest() {
@@ -139,10 +163,8 @@ export class HearthControls {
     this.z = across ? offset : 0;
     this.angle.value = across ? 0 : 90;
     this.pitchInput.value = 0;
-    byId('fuel-title').textContent = '薪を組む　' + n + '本';
-    byId('ignite').disabled = byId('undo').disabled = n === 0;
-    byId('place').disabled = this.pipeline.firewood.full;
-    this.draw();
+    this._syncBuildMeta();
+    this.draw(true);
   }
 
   get pitch() { return Number(this.pitchInput.value) * Math.PI / 180; }
@@ -156,23 +178,44 @@ export class HearthControls {
     const rect = this.map.getBoundingClientRect();
     const w = Math.max(1, rect.width);
     const h = Math.max(1, rect.height);
+    this.customPose = true;
     this.x = clamp(((event.clientX - rect.left) / w - 0.5) * 0.96);
     this.z = clamp((0.5 - (event.clientY - rect.top) / h) * 0.96);
-    this.draw();
+    this.draw(true);
   }
 
   update() {
-    const full = this.pipeline.firewood.full;
+    const wood = this.pipeline.firewood;
+    const full = wood.full;
+    const cooling = wood.cooling;
     const stoke = byId('btn-stoke');
     if (stoke.disabled !== full) {
       stoke.disabled = full;
       stoke.title = full ? '薪が燃えて隙間ができるまでお待ちください' : '薪をくべる (Space)';
       stoke.querySelector('span').textContent = full ? '満杯' : '薪をくべる';
     }
-    if (this.previous) this.draw();
+    stoke.classList.toggle('is-cooling', cooling);
+    if (this.previous) {
+      byId('place').classList.toggle('is-cooling', cooling);
+      this.draw(false);
+    }
   }
 
-  draw() {
+  _mapSignature() {
+    const logs = this.pipeline.firewood.logs;
+    let sig = `${this.kind}|${this.x.toFixed(3)}|${this.z.toFixed(3)}|${this.angle.value}|${this.pitchInput.value}|${logs.length}`;
+    for (let i = 0; i < logs.length; i++) {
+      const { a, b } = logs[i];
+      sig += `|${Math.round(a[0] * 1000)},${Math.round(a[2] * 1000)},${Math.round(b[0] * 1000)},${Math.round(b[2] * 1000)}`;
+    }
+    return sig;
+  }
+
+  draw(force = false) {
+    const sig = this._mapSignature();
+    if (!force && sig === this._lastMapSig) return;
+    this._lastMapSig = sig;
+
     const ctx = this.map.getContext('2d');
     // Top view matches the main camera: positive z points towards the sea.
     ctx.setTransform(300, 0, 0, -300, 144, 144);
@@ -182,6 +225,13 @@ export class HearthControls {
     ctx.beginPath();
     ctx.arc(0, 0, 0.235, 0, 2 * Math.PI);
     ctx.fill();
+    // Placement drag boundary (±0.22 m)
+    ctx.save();
+    ctx.lineWidth = 0.008;
+    ctx.strokeStyle = 'rgba(255, 224, 190, 0.26)';
+    ctx.setLineDash([0.024, 0.018]);
+    ctx.strokeRect(-0.22, -0.22, 0.44, 0.44);
+    ctx.restore();
     ctx.lineCap = 'round';
     function beam(x, z, u, v, radius, color) {
       ctx.lineWidth = radius * 2;

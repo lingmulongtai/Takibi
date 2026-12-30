@@ -5,7 +5,18 @@ import { SoundscapeController } from './audio/soundscape.js';
 import { InteractionController } from './ui/interaction.js';
 import { ControlsController } from './ui/controls.js';
 
+function hideLoadingScreen() {
+  const el = document.getElementById('loading-screen');
+  if (!el || el.hidden) return;
+  el.classList.add('is-hidden');
+  window.setTimeout(() => {
+    el.hidden = true;
+  }, 450);
+}
+
 function showFallbackError(message) {
+  const loading = document.getElementById('loading-screen');
+  if (loading) loading.hidden = true;
   const fallback = document.getElementById('webgl-fallback');
   const msgEl = document.getElementById('fallback-message');
   const prompt = document.getElementById('sound-prompt');
@@ -62,7 +73,13 @@ function bootstrap() {
     const broken = event === 'break';
     stokeEnergy = Math.min(1.0, stokeEnergy + (broken ? 0.18 : 0.68));
     pipeline.triggerSparkBurst(broken ? 15 : 34, true, point);
-    soundscape.triggerStoke();
+    if (broken) soundscape.triggerBreak();
+    else soundscape.triggerStoke();
+  };
+  const onWoodSound = (kind, strength) => {
+    if (kind === 'place' || kind === 'settle') {
+      soundscape.triggerWoodKnock(strength);
+    }
   };
 
   // Sync audible driftwood pops directly to rising 3D glowing spark showers
@@ -192,7 +209,7 @@ function bootstrap() {
     lastTime = now;
     const elapsed = (now - startTime) * 0.001;
 
-    pipeline.firewood.advance(dt, onLogImpact);
+    pipeline.firewood.advance(dt, onLogImpact, onWoodSound);
     hearth.update();
 
     // Smooth exponential decay of manual stoke boost
@@ -211,6 +228,7 @@ function bootstrap() {
       fireFlicker,
       windGust,
     });
+    hideLoadingScreen();
 
     // Update audio combustion, swash sync, wind gust, and head-parallax coupling at ~20Hz
     audioSyncAcc += dt;
@@ -245,8 +263,13 @@ function bootstrap() {
   rafId = window.requestAnimationFrame(frame);
 }
 
+function startDeferred() {
+  // Yield one frame so the loading overlay paints before synchronous GPU shader compilation
+  window.requestAnimationFrame(() => window.setTimeout(bootstrap, 0));
+}
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootstrap, { once: true });
+  document.addEventListener('DOMContentLoaded', startDeferred, { once: true });
 } else {
-  bootstrap();
+  startDeferred();
 }

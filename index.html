@@ -21,6 +21,13 @@
     <main class="stage" aria-label="海辺の焚き火シーン">
       <canvas id="takibi-canvas" class="stage__canvas" aria-label="リアルタイム焚き火グラフィック"></canvas>
 
+      <div id="loading-screen" class="loading" role="status" aria-live="polite">
+        <div class="loading__inner">
+          <span class="loading__ember" aria-hidden="true"></span>
+          <span class="loading__label">火を起こしています…</span>
+        </div>
+      </div>
+
       <div id="webgl-fallback" class="fallback" hidden>
         <div class="fallback__card">
           <p class="fallback__eyebrow">TAKIBI</p>
@@ -43,7 +50,7 @@
           <strong id="fuel-title" class="drawer__heading">薪を選ぶ</strong>
           <button class="fuel-link" type="button" id="fuel-back">閉じる</button>
         </div>
-        <div class="pill-group" id="fuel-options" role="group" aria-label="薪の種類"></div>
+        <div class="pill-group" id="fuel-options" role="radiogroup" aria-label="薪の種類"></div>
         <div class="fuel-info">
           <span id="fuel-hint"></span>
           <button class="fuel-link" type="button" id="build">最初から組む</button>
@@ -108,14 +115,14 @@
               <div class="drawer__header">
                 <span class="drawer__heading">空の時間</span>
               </div>
-              <div class="pill-group" role="group" aria-label="空の時間帯">
-                <button type="button" class="pill is-active" data-mood="twilight" aria-pressed="true">
+              <div class="pill-group" role="radiogroup" aria-label="空の時間帯">
+                <button type="button" class="pill is-active" role="radio" data-mood="twilight" aria-checked="true">
                   黄昏
                 </button>
-                <button type="button" class="pill" data-mood="bluehour" aria-pressed="false">
+                <button type="button" class="pill" role="radio" data-mood="bluehour" aria-checked="false">
                   藍時
                 </button>
-                <button type="button" class="pill" data-mood="night" aria-pressed="false">
+                <button type="button" class="pill" role="radio" data-mood="night" aria-checked="false">
                   夜更け
                 </button>
               </div>
@@ -128,14 +135,14 @@
                 <span class="drawer__heading">画質</span>
                 <span class="drawer__hint" id="resolution-readout">High</span>
               </div>
-              <div class="pill-group" role="group" aria-label="描画品質">
-                <button type="button" class="pill" data-quality="ultra" aria-pressed="false">
+              <div class="pill-group" role="radiogroup" aria-label="描画品質">
+                <button type="button" class="pill" role="radio" data-quality="ultra" aria-checked="false">
                   Ultra
                 </button>
-                <button type="button" class="pill is-active" data-quality="high" aria-pressed="true">
+                <button type="button" class="pill is-active" role="radio" data-quality="high" aria-checked="true">
                   High
                 </button>
-                <button type="button" class="pill" data-quality="balanced" aria-pressed="false">
+                <button type="button" class="pill" role="radio" data-quality="balanced" aria-checked="false">
                   Balanced
                 </button>
               </div>

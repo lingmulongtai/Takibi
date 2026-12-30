@@ -320,13 +320,19 @@ body.ui-hidden .hud {
 }
 
 @media (max-width: 520px) {
-  .hud-btn__text {
+  #btn-sound-label {
     display: none;
   }
 
   .hud-btn {
-    padding: 0 11px;
+    padding: 0 9px;
+    gap: 5px;
   }
+}
+
+.hud-btn.is-cooling,
+.pill.is-cooling {
+  opacity: 0.72;
 }
 
 .start-build, .fuel-link {
@@ -353,8 +359,12 @@ body.ui-hidden .hud {
 .start-build:hover, .fuel-link:hover { color: white; }
 body:not(.sound-locked) .start-build, body.ui-hidden .start-build,
 body:has(.fuel-panel:not([hidden])) .start-build, body:has(#settings-drawer:not([hidden])) .start-build,
-body.building .sound-prompt, body.building .start-build,
-body.building .hud, body.ui-hidden .fuel-panel { display: none; }
+body.building .start-build, body.building #btn-fuel, body.building #btn-stoke,
+body.ui-hidden .fuel-panel { display: none; }
+body.building:has(#settings-drawer:not([hidden])) .fuel-panel {
+  opacity: 0;
+  pointer-events: none;
+}
 
 .fuel-panel {
   position: fixed;
@@ -411,13 +421,20 @@ button:disabled { opacity: 0.42; cursor: default; }
   .sound-prompt__pulse { display: none; }
 }
 @media (max-width: 355px) {
-  .sound-prompt__label { display: none; }
+  .sound-prompt__label,
+  .hud-btn__text { display: none; }
 }
 @media (min-width: 760px) {
   body.building .fuel-panel { inset-inline: 22px auto; top: 82px; max-height: calc(100dvh - 94px); }
 }
 @media (max-height: 630px) {
   body.building .brand { display: none; }
+  body.building .hud {
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+    transform: none;
+    align-items: flex-end;
+  }
   body.building .fuel-panel {
     inset-inline: max(10px, env(safe-area-inset-left)) auto;
     top: max(10px, env(safe-area-inset-top));

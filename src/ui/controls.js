@@ -106,6 +106,7 @@ export class ControlsController {
 
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.drawerOpen) {
+        event.stopImmediatePropagation();
         this.setDrawerOpen(false);
       }
     });
@@ -140,7 +141,7 @@ export class ControlsController {
     for (const btn of this.els.moodButtons) {
       const active = btn.dataset.mood === moodId;
       btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', String(active));
+      btn.setAttribute('aria-checked', String(active));
     }
   }
 
@@ -148,7 +149,7 @@ export class ControlsController {
     for (const btn of this.els.qualityButtons) {
       const active = btn.dataset.quality === qualityId;
       btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', String(active));
+      btn.setAttribute('aria-checked', String(active));
     }
   }
 
@@ -209,10 +210,14 @@ export class ControlsController {
     document.body.classList.remove('ui-idle');
     if (this.idleTimer) window.clearTimeout(this.idleTimer);
 
-    if (this.drawerOpen || this.fuelOpen) return;
+    if (this.drawerOpen || this.fuelOpen || document.body.classList.contains('building')) return;
 
     this.idleTimer = window.setTimeout(() => {
-      if (!this.drawerOpen && !document.body.classList.contains('sound-locked')) {
+      if (
+        !this.drawerOpen &&
+        !document.body.classList.contains('sound-locked') &&
+        !document.body.classList.contains('building')
+      ) {
         document.body.classList.add('ui-idle');
       }
     }, this.state.idleHideMs);
