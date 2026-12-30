@@ -76,9 +76,12 @@ function bootstrap() {
     if (broken) soundscape.triggerBreak();
     else soundscape.triggerStoke();
   };
-  const onWoodSound = (kind, strength) => {
+  const onWoodSound = (kind, strength, point) => {
     if (kind === 'place' || kind === 'settle') {
       soundscape.triggerWoodKnock(strength);
+      if (kind === 'settle' && pipeline.firewood.lit && strength > 0.35 && point) {
+        pipeline.triggerSparkBurst(Math.round(5 + strength * 10), false, point);
+      }
     }
   };
 
@@ -138,13 +141,10 @@ function bootstrap() {
   });
 
   const interaction = new InteractionController(canvas, {
+    getFocal: () => pipeline.focal,
     onUserActivity: () => controls.notifyActivity(),
     onCanvasTap: ({ nearFire }) => {
-      if (controls.wasPanelJustDismissed()) return;
-      if (!pipeline.firewood.lit) {
-        if (nearFire) triggerStoke();
-        return;
-      }
+      if (controls.wasPanelJustDismissed() || hearth.isBuilding) return;
       if (!soundscape.unlocked) {
         enableSound();
         if (nearFire) triggerStoke();

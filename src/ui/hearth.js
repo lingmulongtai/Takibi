@@ -167,6 +167,7 @@ export class HearthControls {
     this.draw(true);
   }
 
+  get isBuilding() { return Boolean(this.previous); }
   get pitch() { return Number(this.pitchInput.value) * Math.PI / 180; }
   get yaw() { return Number(this.angle.value) * Math.PI / 180; }
 
@@ -223,7 +224,7 @@ export class HearthControls {
     ctx.fillRect(-0.48, -0.48, 0.96, 0.96);
     ctx.fillStyle = '#302c32';
     ctx.beginPath();
-    ctx.arc(0, 0, 0.235, 0, 2 * Math.PI);
+    ctx.arc(0, -0.038, 0.245, 0, 2 * Math.PI);
     ctx.fill();
     // Placement drag boundary (±0.22 m)
     ctx.save();

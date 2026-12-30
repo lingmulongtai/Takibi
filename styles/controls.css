@@ -330,6 +330,13 @@ body.ui-hidden .hud {
   }
 }
 
+#btn-fuel svg {
+  transition: transform 180ms ease;
+}
+#btn-fuel[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
 .hud-btn.is-cooling,
 .pill.is-cooling {
   opacity: 0.72;

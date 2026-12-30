@@ -40,9 +40,16 @@ export class InteractionController {
     this.callbacks.onUserActivity?.();
 
     const rect = this.canvas.getBoundingClientRect();
-    const u = (event.clientX - rect.left) / Math.max(1, rect.width);
-    const v = (event.clientY - rect.top) / Math.max(1, rect.height);
-    const nearFire = Math.hypot(u - 0.5, v - 0.56) < 0.28;
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const u = (event.clientX - rect.left) / w;
+    const v = (event.clientY - rect.top) / h;
+    const focalRatio = (this.callbacks.getFocal?.() || 2.38) / 2.38;
+    const aspect = w / h;
+    // Scale hit radius with focal length and aspect so portrait phones match the visible hearth
+    const dx = (u - 0.5) * Math.min(1.4, aspect);
+    const dy = v - 0.57;
+    const nearFire = Math.hypot(dx, dy) < 0.28 * Math.max(0.65, focalRatio);
 
     this.callbacks.onCanvasTap?.({ nearFire });
   }
