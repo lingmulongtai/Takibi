@@ -15,6 +15,7 @@ export class FireSynthesizer {
 
     this.fireLevel = 0.82;
     this.crackleLevel = 0.88;
+    this.power = 1.0;
     this.running = false;
     this.timerId = null;
     this.nextEventTime = 0;
@@ -235,9 +236,20 @@ export class FireSynthesizer {
     }
   }
 
+  setPower(power) {
+    this.power = Math.max(0, Math.min(1, Number(power) || 0));
+  }
+
   _scheduleEvents() {
     if (!this.running || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    if (this.power < 0.02) {
+      this.nextEventTime = now + 0.12;
+      return;
+    }
+    if (this.nextEventTime < now - 0.18) {
+      this.nextEventTime = now + 0.05;
+    }
     const horizon = now + 0.24;
 
     while (this.nextEventTime < horizon) {

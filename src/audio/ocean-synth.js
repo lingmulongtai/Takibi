@@ -77,6 +77,9 @@ export class OceanSynthesizer {
   _scheduleWaves() {
     if (!this.running || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    if (this.nextWaveTime < now - 0.5) {
+      this.nextWaveTime = now + 0.25;
+    }
     const horizon = now + 1.8;
 
     while (this.nextWaveTime < horizon) {

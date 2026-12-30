@@ -135,6 +135,9 @@ export class WindAmbienceSynthesizer {
       return;
     }
     const now = this.ctx.currentTime;
+    if (this.nextChirpTime < now - 0.5) {
+      this.nextChirpTime = now + 0.4;
+    }
     if (now < this.nextChirpTime) return;
 
     // Gentle distant coastal dune cricket call (soft 3.6..4.3kHz pulsed FM harmonics)

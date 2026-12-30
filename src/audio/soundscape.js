@@ -95,6 +95,7 @@ export class SoundscapeController {
     this.fireGain.gain.value = this.power ?? 1;
     this.fireGain.connect(warmth);
     this.fireSynth = new FireSynthesizer(ctx, brown, pink, this.fireGain);
+    this.fireSynth.setPower(this.power ?? 1);
     this.fireSynth.setFireVolume(this.volumes.fire);
     this.fireSynth.setCrackleVolume(this.volumes.crackle);
     if (this.popHandler) {
@@ -147,6 +148,7 @@ export class SoundscapeController {
 
   setFirePower(power) {
     this.power = power;
+    if (this.fireSynth) this.fireSynth.setPower(power);
     if (this.fireGain) this.fireGain.gain.setTargetAtTime(power, this.ctx.currentTime, 0.075);
   }
 
