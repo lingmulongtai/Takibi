@@ -406,7 +406,7 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
         const footLen = 0.235 + rand() * 0.035;
         const footWid = 0.098 + rand() * 0.016;
         const shoreFade = Math.max(0.22, Math.min(1.0, (4.4 - fz) / 1.8));
-        const depth = (0.019 + rand() * 0.014) * shoreFade;
+        const depth = (0.010 + rand() * 0.009) * shoreFade;
         stampFootprint(
           height,
           detail,
@@ -437,7 +437,7 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
 
     const faceFire = Math.atan2(-z, -x) + (rand() - 0.5) * 0.75;
     const shoreFade = Math.max(0.25, Math.min(1.0, (4.3 - z) / 1.7));
-    const depth = (0.014 + rand() * 0.016) * shoreFade;
+    const depth = (0.005 + rand() * 0.009) * shoreFade;
     stampFootprint(
       height,
       detail,

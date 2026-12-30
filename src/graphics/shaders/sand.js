@@ -168,9 +168,12 @@ void evaluateSandAlbedo(vec2 xz, float distToCam, float wetness, out vec3 albedo
   // Dark soot, carbon dust & ash halo around the campfire hearth
   float fireDist = length(xz);
   float sootMask = exp(-fireDist * fireDist * 4.4);
-  float ashRing = exp(-pow((fireDist - 0.30) / 0.13, 2.0));
+  float ashOffset = (fireDist - 0.32 + (mesoVar - 0.5) * 0.18) / 0.12;
+  float ashRing = exp(-ashOffset * ashOffset);
+  float charcoal = smoothstep(0.46, 0.68, grainVar + (mesoVar - 0.5) * 0.45);
   drySand = mix(drySand, vec3(0.016, 0.014, 0.015), sootMask * 0.90);
-  drySand = mix(drySand, vec3(0.21, 0.20, 0.19), ashRing * 0.26);
+  drySand = mix(drySand, vec3(0.21, 0.20, 0.19), ashRing * (0.09 + 0.31 * grainVar));
+  drySand *= 1.0 - ashRing * charcoal * 0.78;
 
   // Tiny natural broken shell fragments & dark mineral grains
   float microVis = smoothFalloff(4.5, 0.6, distToCam);
