@@ -18,9 +18,9 @@ float evaluateHeadlandHeight(float az) {
   float capeTap = smoothFalloff(-0.20, -0.44, az);
   float ridge1 = fbm2D(vec2(az * 5.2 + 2.1, 1.3));
   float ridge2 = fbm2D(vec2(az * 13.5 + 7.4, 3.8));
-  float cape = (0.007 + 0.022 * ridge1 + 0.008 * ridge2) * capeTap;
+  float cape = (0.010 + 0.055 * ridge1 + 0.023 * ridge2) * capeTap;
   // Gentle saddle dip near the headland neck
-  cape *= 0.68 + 0.32 * smoothstep(-0.32, -0.78, az);
+  cape *= 0.68 + 0.32 * smoothFalloff(-0.32, -0.78, az);
 
   // Tiny offshore sea-stack silhouette just off the cape tip
   float stackDist = (az - (-0.235)) / 0.022;
@@ -32,29 +32,29 @@ vec3 evaluateSkyBase(vec3 rd, float time, bool includeStarsAndLand) {
   float elev = max(rd.y, 0.0);
   float az = clamp(rd.x * 1.18, -1.0, 1.0);
   float rightBright = smoothstep(-0.38, 0.85, az);
-  float farRight = smoothstep(0.16, 0.98, az);
+  float farRight = smoothstep(-0.24, 0.78, az);
 
   // Chappuis ozone-deepened cobalt-sapphire upper-left -> airy twilight azure upper-right
   vec3 zenithLeft = vec3(0.058, 0.128, 0.375);
   vec3 zenithRight = vec3(0.24, 0.37, 0.64);
   vec3 zenithCol = mix(zenithLeft, zenithRight, rightBright);
 
-  vec3 midLeft = vec3(0.145, 0.232, 0.475);
-  vec3 midRight = vec3(0.50, 0.63, 0.80);
+  vec3 midLeft = vec3(0.060, 0.118, 0.254);
+  vec3 midRight = vec3(0.23, 0.34, 0.55);
   vec3 midCol = mix(midLeft, midRight, rightBright);
 
   // Horizon: dusky slate-lavender left (with subtle Belt of Venus mauve) -> luminous cream-blue -> coral afterglow
   vec3 horizLeft = vec3(0.165, 0.210, 0.395);
-  vec3 horizCenter = vec3(0.64, 0.67, 0.77);
-  vec3 horizPeach = vec3(1.18, 0.60, 0.46);
+  vec3 horizCenter = vec3(0.52, 0.46, 0.50);
+  vec3 horizPeach = vec3(1.50, 0.50, 0.21);
   vec3 horizCoral = vec3(1.40, 0.36, 0.40);
 
   vec3 horizCol = mix(horizLeft, horizCenter, smoothstep(-0.78, 0.16, az));
   vec3 warmGlow = mix(horizPeach, horizCoral, smoothstep(0.42, 0.95, az));
   horizCol = mix(horizCol, warmGlow, farRight * 0.96 * uSunsetStrength);
 
-  vec3 sky = mix(horizCol, midCol, smoothstep(0.0, 0.15, elev));
-  sky = mix(sky, zenithCol, smoothstep(0.09, 0.56, elev));
+  vec3 sky = mix(horizCol, midCol, smoothstep(0.0, 0.21, elev));
+  sky = mix(sky, zenithCol, smoothstep(0.12, 0.32, elev));
 
   // Subtle pinkish-mauve Belt-of-Venus antitwilight arch along the left mid-low sky
   float venusBand = exp(-pow((elev - 0.075) / 0.065, 2.0)) * smoothFalloff(0.15, -0.82, az);
@@ -68,46 +68,21 @@ vec3 evaluateSkyBase(vec3 rd, float time, bool includeStarsAndLand) {
   afterglow += vec3(1.34, 0.68, 0.52) * pow(sunDot, 12.0) * 0.30 * uSunsetStrength;
   sky += afterglow * exp(-elev * 5.0);
 
-  // Stratified marine twilight clouds with 2-tap directional solar self-shadowing (silver-lined undersides!)
-  if (rd.y > 0.002) {
-    float cloudT = 1.0 / (rd.y + 0.115);
-    vec2 cloudUv = rd.xz * cloudT * 0.34 + vec2(time * 0.0024, -time * 0.0010);
-
-    vec2 stretched = vec2(cloudUv.x * 0.48, cloudUv.y * 2.25);
-    float c1 = fbm2D(stretched * 1.4 + vec2(3.1, 1.7));
-    float c2 = fbm2D(stretched * 3.0 - vec2(c1 * 0.85, time * 0.0016));
-    float cloudDensity = c1 * 0.68 + c2 * 0.38;
-    float cloudMask = smoothstep(0.38, 0.74, cloudDensity);
-
-    // 2-tap directional density gradient toward sunDir for 3D cloud-underside rim glow
-    vec2 sunStep = normalize(vec2(0.84, 0.54)) * 0.09;
-    float cSun = fbm2D((stretched + sunStep) * 1.4 + vec2(3.1, 1.7)) * 0.68 + c2 * 0.38;
-    float cloudLit = saturate(0.55 + (cloudDensity - cSun) * 3.4);
-
-    float leftBank = smoothFalloff(0.16, -0.58, az) * smoothFalloff(0.22, 0.012, elev);
-    float highLeftStreak = smoothFalloff(0.02, -0.78, az) * smoothstep(0.08, 0.21, elev) * smoothFalloff(0.38, 0.16, elev);
-    float rightPinkWisps = smoothstep(0.42, 0.94, az) * smoothFalloff(0.18, 0.014, elev) * smoothstep(0.45, 0.76, c2);
-    float elevFade = smoothstep(0.002, 0.025, elev) * smoothFalloff(0.46, 0.04, elev);
-
-    vec3 leftCloudDark = vec3(0.095, 0.130, 0.295);
-    vec3 leftCloudRim = vec3(0.34, 0.32, 0.50);
-    vec3 leftCloudCol = mix(leftCloudDark, leftCloudRim, cloudLit * 0.78 + c2 * 0.22);
-
-    vec3 mauveStreakCol = vec3(0.46, 0.34, 0.52);
-    vec3 rightCloudDark = vec3(0.68, 0.36, 0.42);
-    vec3 rightCloudRim = vec3(1.48, 0.56, 0.48);
-    vec3 rightCloudCol = mix(rightCloudDark, rightCloudRim, cloudLit * 0.65 + c2 * 0.35);
-
-    vec3 cloudCol = mix(leftCloudCol, rightCloudCol, smoothstep(0.10, 0.80, az) * uSunsetStrength);
-
-    float bankAlpha = saturate(cloudMask * elevFade * (0.24 + leftBank * 0.90));
-    sky = mix(sky, cloudCol, bankAlpha * 0.78);
-    sky = mix(sky, mauveStreakCol, saturate(cloudMask * highLeftStreak * 0.62));
-    sky = mix(
-      sky,
-      mix(leftCloudCol, rightCloudRim, uSunsetStrength),
-      rightPinkWisps * 0.82
-    );
+  // Wind-stretched cloud banks on a perspective plane. The low-angle
+  // sunlight catches thin margins while dense interiors stay in shadow.
+  if (elev > 0.002) {
+    vec2 uv = rd.xz * vec2(1.33, 2.35) / (elev + 0.082);
+    uv += vec2(time * 0.007, -time * 0.003);
+    float broad = fbm2D(uv * 0.62 + vec2(2.4, 7.9));
+    vec2 wind = uv + vec2(0.45, 1.4) * broad;
+    float wisps = fbm2D(wind * 3.8 + 0.55 * fbm2D(wind * 8.0));
+    float density = broad * 0.62 + wisps * 0.38;
+    float light = fbm2D((uv + vec2(0.08, 0.15)) * 0.62 + vec2(2.4, 7.9));
+    float rim = saturate(0.38 + 3.6 * (broad - light) - 2.4 * (density - 0.46));
+    float cover = smoothstep(0.405, 0.61, density) * smoothstep(0.003, 0.065, elev);
+    vec3 shade = mix(vec3(0.031, 0.056, 0.126), vec3(0.17, 0.104, 0.138), farRight * uSunsetStrength);
+    vec3 edge = mix(vec3(0.18, 0.21, 0.30), vec3(1.60, 0.49, 0.22), rightBright * uSunsetStrength);
+    sky = mix(sky, mix(shade, edge, rim * exp(-elev * 3.4)), cover * 0.88);
   }
 
   float horizonBand = exp(-elev * 36.0);
@@ -147,18 +122,18 @@ vec3 evaluateSkyBase(vec3 rd, float time, bool includeStarsAndLand) {
     }
   }
 
-  sky *= uSkyExposure;
+  sky *= uSkyExposure * mix(0.24, 0.88, uSkyExposure);
 
   // Distant coastal headland & sea-stack silhouette shrouded in Rayleigh/Mie bay mist
   if (includeStarsAndLand && az < -0.18 && rd.y >= -0.002) {
     float landH = evaluateHeadlandHeight(az);
     if (rd.y < landH) {
-      float edgeAA = smoothstep(landH, landH - 0.0014, rd.y);
+      float edgeAA = smoothFalloff(landH, landH - 0.0014, rd.y);
       float ridgeDetail = fbm2D(vec2(az * 24.0, rd.y * 220.0));
       vec3 landDark = mix(vec3(0.020, 0.032, 0.075), vec3(0.035, 0.048, 0.095), ridgeDetail) * uSkyExposure;
       // Heavy aerial perspective haze (~84% horizon mist) pushes headland 4km across the bay
       vec3 bayMist = mix(horizLeft, horizCenter, 0.28) * uSkyExposure;
-      vec3 headlandCol = mix(landDark, bayMist, 0.84);
+      vec3 headlandCol = mix(landDark, bayMist, 0.30);
 
       // Tiny distant coastal/lighthouse glimmers on the far cape emerging in Blue Hour & Night
       if (uStarVisibility > 0.20) {
@@ -349,7 +324,7 @@ vec3 shadeOcean(
   float hX = oceanHeight3D(pos.xz + vec2(eps, 0.0), time, detailWeight, breakX);
   float hZ = oceanHeight3D(pos.xz + vec2(0.0, eps), time, detailWeight, breakZ);
 
-  float slopeGain = mix(1.55, 0.46, smoothstep(10.0, 120.0, dist));
+  float slopeGain = mix(0.82, 0.36, smoothstep(10.0, 120.0, dist));
   vec3 n = normalize(vec3((hC - hX) / eps * slopeGain, 1.0, (hC - hZ) / eps * slopeGain));
 
   vec3 v = -rd;
@@ -360,11 +335,11 @@ vec3 shadeOcean(
 
   vec3 reflDir = reflect(rd, n);
   reflDir.y = max(reflDir.y, 0.006);
-  vec3 skyRefl = evaluateSky(normalize(reflDir), time);
+  vec3 skyRefl = evaluateSkyBase(normalize(reflDir), time, false);
 
   // Deep seawater body + backlit aquamarine-slate wave-crest subsurface scattering (SSS)
   float rightTint = smoothstep(-0.25, 0.85, rd.x);
-  vec3 deepWater = mix(vec3(0.006, 0.017, 0.052), vec3(0.012, 0.030, 0.070), rightTint) * uSkyExposure;
+  vec3 deepWater = mix(vec3(0.009, 0.022, 0.037), vec3(0.012, 0.030, 0.046), rightTint) * uSkyExposure;
   float crestHeight = saturate((hC + 0.02) * 3.6);
   float facingCam = saturate(max(-n.z, 0.0) * 1.95);
   float backLitCrest = crestHeight * (0.35 + 0.65 * facingCam) * (1.0 - breakC * 0.45);
@@ -374,7 +349,7 @@ vec3 shadeOcean(
   vec3 waterBody = mix(deepWater, deepWater * 0.24, facingCam * 0.82);
   waterBody += sssCol * backLitCrest * (0.28 + 0.56 * smoothFalloff(24.0, 6.0, pos.z));
 
-  float reflWeight = fresnel * (1.0 - facingCam * 0.56) * mix(0.90, 0.52, nearShoreDarken);
+  float reflWeight = fresnel * (1.0 - facingCam * 0.56) * mix(0.62, 0.33, nearShoreDarken);
   vec3 col = mix(waterBody, skyRefl, reflWeight);
 
   // Soft sunset reflection path on the right half of the ocean
