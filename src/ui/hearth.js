@@ -13,6 +13,7 @@ export class HearthControls {
     this.panel = byId('fuel-panel');
     this.map = byId('layout-map');
     this.angle = byId('angle');
+    this.pitchInput = byId('pitch');
     this.previous = null;
     for (const [id, fuel] of Object.entries(FUELS)) {
       const button = document.createElement('button');
@@ -38,7 +39,7 @@ export class HearthControls {
       this.pipeline.triggerSparkBurst(8, false, [0, 0.09, 0]);
       this.close();
     };
-    this.angle.oninput = () => this.draw();
+    this.angle.oninput = this.pitchInput.oninput = () => this.draw();
     byId('btn-settings').addEventListener('click', () => {
       if (!this.panel.hidden) this.open(false);
     }, true);
@@ -124,7 +125,7 @@ export class HearthControls {
       if (!this.panel.hidden) this.open(false);
       return wood.add(this.kind);
     }
-    if (wood.add(this.kind, { x: this.x, z: this.z, yaw: this.yaw })) this.suggest();
+    if (wood.add(this.kind, { x: this.x, z: this.z, yaw: this.yaw, pitch: this.pitch })) this.suggest();
   }
 
   suggest() {
@@ -134,12 +135,14 @@ export class HearthControls {
     this.x = across ? 0 : offset;
     this.z = across ? offset : 0;
     this.angle.value = across ? 0 : 90;
+    this.pitchInput.value = 0;
     byId('fuel-title').textContent = '薪を組む　' + n + '本';
     byId('ignite').disabled = byId('undo').disabled = n === 0;
     byId('place').disabled = this.pipeline.firewood.full;
     this.draw();
   }
 
+  get pitch() { return Number(this.pitchInput.value) * Math.PI / 180; }
   get yaw() { return Number(this.angle.value) * Math.PI / 180; }
 
   position(event) {
@@ -184,9 +187,17 @@ export class HearthControls {
       beam(a[0], a[2], b[0], b[2], radius * 0.78, '#60483d');
     }
     const fuel = FUELS[this.kind];
-    const dx = Math.cos(this.yaw) * fuel.length / 2;
-    const dz = Math.sin(this.yaw) * fuel.length / 2;
+    const half = Math.cos(this.pitch) * fuel.length / 2;
+    const dx = Math.cos(this.yaw) * half;
+    const dz = Math.sin(this.yaw) * half;
     beam(this.x - dx, this.z - dz, this.x + dx, this.z + dz, fuel.radius, '#ffb26b');
-    if (byId('degrees').value !== this.angle.value + '°') byId('degrees').value = this.angle.value + '°';
+    if (this.pitch) {
+      const x = this.x + dx * Math.sign(this.pitch);
+      const z = this.z + dz * Math.sign(this.pitch);
+      beam(x, z, x, z, fuel.radius, '#fff2d9');
+    }
+    for (const [output, slider] of [['degrees', this.angle], ['slope', this.pitchInput]]) {
+      if (byId(output).value !== slider.value + '°') byId(output).value = slider.value + '°';
+    }
   }
 }

@@ -14,7 +14,7 @@ function piece(kind, a, b, seed, radius = FUELS[kind].radius) {
   return {
     kind, a, b, prevA: [...a], prevB: [...b], length, seed,
     age: 0, roll: seed * 2.4, spin: 0, initialRadius: radius, radius,
-    burn: 0, heat: 0, load: 0, landed: false, fragment: false,
+    burn: 0, heat: 0, neighbourHeat: 0, load: 0, landed: false, fragment: false,
     invMass: 1 / (FUELS[kind].density * length * Math.PI * radius * radius),
   };
 }
@@ -45,6 +45,8 @@ function contact(a, t, b, u, normal, depth) {
   }
   if (b) {
     // A load near mid-span weakens a charred bridge more than one at its ends.
+    a.neighbourHeat = Math.max(a.neighbourHeat, b.heat);
+    b.neighbourHeat = Math.max(b.neighbourHeat, a.heat);
     const lower = normal[1] > 0 ? b : a;
     const arm = lower === b ? u : t;
     lower.load += Math.abs(normal[1]) * depth * 4 * arm * (1 - arm);
@@ -151,10 +153,12 @@ export class Firewood {
     const sign = i % 2 ? -1 : 1;
     const yaw = placement?.yaw ?? [0.28, -0.65, 0.88, -0.25, 0.52, -0.98][i % 6];
     const speed = [1.43, 1.07, 1.36, 1.42, 1.12, 1.48][i % 6];
-    const half = fuel.length * (placement ? 0.5 : 0.47 + 0.04 * Math.sin(i * 3.7));
+    const pitch = placement?.pitch ?? 0;
+    const rise = fuel.length * 0.5 * Math.sin(pitch);
+    const half = fuel.length * (placement ? 0.5 * Math.cos(pitch) : 0.47 + 0.04 * Math.sin(i * 3.7));
     const top = this.logs.reduce((y, l) => Math.max(y, Math.max(l.a[1], l.b[1]) + l.radius), 0.09);
     const end = s => placement
-      ? [placement.x + s * half * Math.cos(yaw), top + fuel.radius + 0.035,
+      ? [placement.x + s * half * Math.cos(yaw), top + fuel.radius + 0.035 + Math.abs(rise) + s * rise,
          placement.z + s * half * Math.sin(yaw)]
       : [sign * 0.155 + s * half * Math.cos(yaw), Math.max(0.98, top + 0.18) + s * sign * 0.072,
          -0.42 + s * half * Math.sin(yaw)];
@@ -191,6 +195,7 @@ export class Firewood {
   solve() {
     for (const log of this.logs) {
       log.load = 0;
+      log.neighbourHeat = 0;
       integrate(log.a, log.prevA);
       integrate(log.b, log.prevB);
     }
@@ -204,7 +209,7 @@ export class Firewood {
           const x = log.a[0] + t * (log.b[0] - log.a[0]);
           const z = log.a[2] + t * (log.b[2] - log.a[2]);
           if (y > 0.16) continue;
-          const coals = 0.085 * Math.sqrt(Math.max(0, 1 - (x*x + (z+0.038)**2) / 0.061));
+          const coals = 0.050 * Math.sqrt(Math.max(0, 1 - (x*x + (z+0.038)**2) / 0.061));
           const floor = Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity);
           const depth = floor + log.radius * 0.87 - y;
           if (depth > 0) contact(log, t, null, 0, [0, 1, 0], depth);
@@ -239,8 +244,10 @@ export class Firewood {
       const t = clamp(-(dx * log.a[0] + dz * log.a[2]) / (dx * dx + dz * dz + 1e-8));
       const hot = lerp(log.a, log.b, t);
       const exposure = clamp(1.36 - Math.hypot(hot[0], hot[2]) * 3.1 - Math.max(0, hot[1] - 0.34));
-      log.heat = clamp(log.heat + STEP * (exposure * (0.54 + 0.75 * this.power) /
-        fuel.ignition - (1 - exposure) * 0.045));
+      const conducted = Math.max(0, log.neighbourHeat - log.heat) * 0.58;
+      const radiation = exposure * (0.54 + 0.75 * this.power);
+      log.heat = clamp(log.heat + STEP * ((radiation + conducted) / fuel.ignition -
+        (1 - exposure) * 0.045));
       const flame = clamp((log.heat - 0.24) * 1.6);
       output += exposure * flame * Math.min(1, log.length / 0.32) * clamp((1 - log.burn) * 3);
       log.burn += STEP * flame * (0.34 + 0.66 * exposure) / fuel.duration;
