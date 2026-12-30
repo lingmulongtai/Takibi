@@ -1,3 +1,9 @@
+import { LOGS, BRANCHES } from '../hearth.js';
+
+const vector = values => `vec${values.length}(${values.map(v => v.toFixed(4)).join(', ')})`;
+const branchArgs = BRANCHES.map(({base, tip, radii, bend, seed}) =>
+  [vector(base), vector(tip), ...radii, bend, seed].join(', '));
+
 /**
  * Split logs, charred branches, ember bed and coastal stones.
  * The shadow pass shares the log layout but skips surface displacement.
@@ -51,14 +57,9 @@ struct LogPiece {
 };
 
 // Uneven lengths and cross sections leave sight lines into the coal bed.
-const LogPiece LOGS[7] = LogPiece[7](
-  LogPiece(vec3(-0.234,-0.052,-0.222), vec3(-0.061,0.373,-0.062), vec3(-0.46,0.08,-0.88), vec2(0.070,0.046), 1.1),
-  LogPiece(vec3( 0.208,-0.048,-0.245), vec3( 0.045,0.282,-0.097), vec3( 0.61,0.08,-0.80), vec2(0.083,0.051), 2.4),
-  LogPiece(vec3(-0.380,-0.053,-0.072), vec3(-0.122,0.231,-0.023), vec3(-0.78,0.10,-0.62), vec2(0.059,0.044), 3.7),
-  LogPiece(vec3(-0.086,-0.050,-0.132), vec3( 0.070,0.365, 0.004), vec3( 0.10,0.00,-0.99), vec2(0.039,0.035), 4.5),
-  LogPiece(vec3(-0.220,-0.060, 0.160), vec3(-0.050,0.320, 0.040), vec3(-0.52,0.10, 0.85), vec2(0.074,0.039), 5.2),
-  LogPiece(vec3( 0.318,-0.060, 0.145), vec3( 0.109,0.267, 0.012), vec3( 0.56,0.10, 0.82), vec2(0.066,0.044), 6.8),
-  LogPiece(vec3(-0.314,-0.009,-0.296), vec3( 0.116,0.078,-0.237), vec3(-0.05,0.30,-0.95), vec2(0.034,0.033), 8.1)
+const LogPiece LOGS[${LOGS.length}] = LogPiece[${LOGS.length}](
+  ${LOGS.map(({base, tip, face, radius, seed}) =>
+    `LogPiece(${vector(base)}, ${vector(tip)}, ${vector(face)}, ${vector(radius)}, ${seed})`).join(',\n  ')}
 );
 
 vec3 evalPlankLocal(
@@ -89,7 +90,7 @@ vec3 evalPlankLocal(
 
 float mapLogs(vec3 p, bool detailed, out vec3 grainPos) {
   float nearest = 1e5;
-  for (int i = 0; i < 7; i++) {
+  for (int i = 0; i < ${LOGS.length}; i++) {
     LogPiece logPiece = LOGS[i];
     float halfLen, t;
     float seed = logPiece.seed;
@@ -172,8 +173,7 @@ float woodBoundDist(vec3 p) {
 float mapWoodShadow(vec3 p) {
   vec3 grainPos;
   float d = mapLogs(p, false, grainPos);
-  d = min(d, sdBranchSimple(p, vec3(-0.522, -0.018, -0.185), vec3(-0.21, 0.150, -0.068), 0.027, 0.037, 0.025, 1.7));
-  d = min(d, sdBranchSimple(p, vec3(0.105, 0.325, -0.055), vec3(0.506, -0.044, -0.105), 0.040, 0.024, 0.018, 2.9));
+  ${branchArgs.slice(0, 2).map(args => `d = min(d, sdBranchSimple(p, ${args}));`).join('\n  ')}
   vec3 coalCenter = p - vec3(0.0, 0.001, -0.038);
   float dCoalApprox = (length(coalCenter * vec3(0.95, 2.8, 0.95)) - 0.23) * 0.52;
   d = min(d, dCoalApprox);
@@ -192,81 +192,7 @@ vec2 mapWood(vec3 p) {
   vec3 grainPos;
   float dWood = mapLogs(p, true, grainPos);
 
-  // Outlying driftwood branches.
-  float dExtLeft = sdGnarledBranch(
-    p,
-    vec3(-0.522, -0.018, -0.185),
-    vec3(-0.21, 0.150, -0.068),
-    0.027,
-    0.037,
-    0.025,
-    1.7
-  );
-  dWood = min(dWood, dExtLeft);
-
-  float dExtRight = sdGnarledBranch(
-    p,
-    vec3(0.105, 0.325, -0.055),
-    vec3(0.506, -0.044, -0.105),
-    0.040,
-    0.024,
-    0.018,
-    2.9
-  );
-  dWood = min(dWood, dExtRight);
-
-  // Crossed, charred tips inside the flame.
-  float dVertMain = sdGnarledBranch(
-    p,
-    vec3(-0.090, 0.28, -0.100),
-    vec3(0.038, 0.514, -0.098),
-    0.026,
-    0.008,
-    0.019,
-    4.1
-  );
-  float dVertRight = sdGnarledBranch(
-    p,
-    vec3(0.016, 0.30, -0.016),
-    vec3(0.145, 0.488, 0.064),
-    0.022,
-    0.010,
-    0.022,
-    5.6
-  );
-  float dCrossLow = sdGnarledBranch(
-    p,
-    vec3(-0.251, 0.142, -0.116),
-    vec3(0.140, 0.348, -0.045),
-    0.025,
-    0.022,
-    0.014,
-    7.3
-  );
-  float dCrossMid = sdGnarledBranch(
-    p,
-    vec3(-0.096, 0.435, -0.061),
-    vec3(0.195, 0.206, -0.062),
-    0.019,
-    0.023,
-    0.016,
-    8.9
-  );
-  float dBackSpire = sdGnarledBranch(
-    p,
-    vec3(-0.048, 0.31, 0.058),
-    vec3(-0.148, 0.455, 0.072),
-    0.020,
-    0.010,
-    0.020,
-    9.4
-  );
-
-  dWood = min(dWood, dVertMain);
-  dWood = min(dWood, dVertRight);
-  dWood = min(dWood, dCrossLow);
-  dWood = min(dWood, dCrossMid);
-  dWood = min(dWood, dBackSpire);
+  ${branchArgs.map(args => `dWood = min(dWood, sdGnarledBranch(p, ${args}));`).join('\n  ')}
 
   // Mounded charcoal and fallen embers.
   vec3 coalCenter = p - vec3(0.0, 0.001, -0.038);

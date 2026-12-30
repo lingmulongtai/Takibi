@@ -571,5 +571,15 @@ export function createBeachTerrainTexture(gl, supportsFloatLinear) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
 
-  return texture;
+  // Keep only the height channel on the CPU for firewood contacts.
+  function heightAt(x, z) {
+    const u = Math.max(0, Math.min(size - 1.001, (x - SAND_MAP_BOUNDS.minX) / dxWorld - 0.5));
+    const v = Math.max(0, Math.min(size - 1.001, (z - SAND_MAP_BOUNDS.minZ) / dzWorld - 0.5));
+    const ix = Math.floor(u), iz = Math.floor(v);
+    const i = iz * size + ix;
+    const row = k => finalHeight[k] + (finalHeight[k + 1] - finalHeight[k]) * (u - ix);
+    return row(i) * (1 - v + iz) + row(i + size) * (v - iz);
+  }
+
+  return { texture, heightAt };
 }

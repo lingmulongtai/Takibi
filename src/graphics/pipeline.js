@@ -79,10 +79,12 @@ export class TakibiPipeline {
     };
 
     // Generate startup GPU procedural textures
+    const beach = createBeachTerrainTexture(gl, caps.supportsFloatLinear);
+    this.heightAt = beach.heightAt;
     this.textures = {
       noise: createNoiseTexture(gl),
       blueNoise: createBlueNoiseTexture(gl),
-      sandMap: createBeachTerrainTexture(gl, caps.supportsFloatLinear),
+      sandMap: beach.texture,
     };
 
     this.sparks = new SparkSystem(gl, 320);
