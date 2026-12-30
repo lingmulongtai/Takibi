@@ -4,7 +4,7 @@
  * and TRUE 3D RAYMARCHED coastal ocean waves with crest SSS & anisotropic firelight reflection.
  */
 
-export const SKY_OCEAN_GLSL = /* glsl */ `
+export const SKY_GLSL = /* glsl */ `
 uniform float uSkyExposure;
 uniform float uSunsetStrength;
 uniform float uStarVisibility;
@@ -157,6 +157,25 @@ vec3 evaluateSky(vec3 rd, float time) {
   return evaluateSkyBase(rd, time, true);
 }
 
+// Fast cloud-free horizon fog color used by distant ocean mist (avoids inlining evaluateSkyBase twice).
+vec3 evaluateHorizonSky(float dirX) {
+  float az = clamp(dirX * 1.18, -1.0, 1.0);
+  float farRight = smoothstep(-0.24, 0.78, az);
+  vec3 horizLeft = vec3(0.165, 0.210, 0.395);
+  vec3 horizCenter = vec3(0.52, 0.46, 0.50);
+  vec3 horizPeach = vec3(1.50, 0.50, 0.21);
+  vec3 horizCoral = vec3(1.40, 0.36, 0.40);
+  vec3 horizCol = mix(horizLeft, horizCenter, smoothstep(-0.78, 0.16, az));
+  vec3 warmGlow = mix(horizPeach, horizCoral, smoothstep(0.42, 0.95, az));
+  horizCol = mix(horizCol, warmGlow, farRight * 0.96 * uSunsetStrength);
+  vec3 hBandCol = mix(vec3(0.22, 0.27, 0.45), vec3(0.88, 0.74, 0.72), smoothstep(-0.55, 0.85, az));
+  vec3 sky = mix(horizCol, hBandCol, 0.15);
+  return sky * uSkyExposure * mix(0.24, 0.88, uSkyExposure);
+}
+`;
+
+export const OCEAN_GLSL = /* glsl */ `
+
 // Asymmetric sharpened trochoidal wave profile: steep forward-leaning shore face + gentle back slope!
 float trochoidWave(float phase, float steepness) {
   float s = sin(phase);
@@ -268,9 +287,9 @@ bool marchOcean3D(vec3 ro, vec3 rd, float zShoreMin, float tMaxSearch, float tim
     return true;
   }
 
-  const int STEPS = 28;
-  for (int i = 1; i <= STEPS; i++) {
-    float frac = float(i) / float(STEPS);
+  int steps = (time >= -1.0) ? 28 : 0;
+  for (int i = 1; i <= steps; i++) {
+    float frac = float(i) / 28.0;
     float t = mix(tStart, tEnd, pow(frac, 1.56));
     vec3 p = ro + rd * t;
     float h = OCEAN_BASE_Y + oceanHeight3D(p.xz, time, 0.0, dummy);
@@ -279,7 +298,8 @@ bool marchOcean3D(vec3 ro, vec3 rd, float zShoreMin, float tMaxSearch, float tim
     if (diff <= 0.0) {
       float lo = prevT;
       float hi = t;
-      for (int b = 0; b < 4; b++) {
+      int bisectSteps = (time >= -1.0) ? 4 : 0;
+      for (int b = 0; b < bisectSteps; b++) {
         float mid = 0.5 * (lo + hi);
         vec3 pm = ro + rd * mid;
         float hm = OCEAN_BASE_Y + oceanHeight3D(pm.xz, time, 0.0, dummy);
@@ -393,9 +413,11 @@ vec3 shadeOcean(
 
   // Atmospheric horizon mist blending distant swells smoothly into twilight sky
   float fog = 1.0 - exp(-pow(max(dist - 28.0, 0.0) * 0.0075, 1.45));
-  vec3 horizSky = evaluateSkyBase(normalize(vec3(rd.x, 0.005, rd.z)), time, false);
+  vec3 horizSky = evaluateHorizonSky(rd.x);
   col = mix(col, horizSky, saturate(fog * 0.90));
 
   return col;
 }
 `;
+
+export const SKY_OCEAN_GLSL = `${SKY_GLSL}\n${OCEAN_GLSL}`;

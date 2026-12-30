@@ -25,7 +25,8 @@ const vec3 FIRE_BOX_MIN = vec3(-0.50, -0.02, -0.25);
 const vec3 FIRE_BOX_MAX = vec3(0.54, 1.28, 0.25);
 
 vec2 intersectBox(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
-  vec3 invD = 1.0 / (rd + vec3(1e-7));
+  vec3 safeRd = mix(rd, vec3(1e-6), lessThan(abs(rd), vec3(1e-6)));
+  vec3 invD = 1.0 / safeRd;
   vec3 t0 = (bMin - ro) * invD;
   vec3 t1 = (bMax - ro) * invD;
   vec3 tMin = min(t0, t1);

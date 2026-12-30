@@ -102,6 +102,88 @@ export function createProgram(gl, vertexSource, fragmentSource, label = 'program
   };
 }
 
+/**
+ * Compile and link multiple WebGL programs in a batch so drivers with
+ * KHR_parallel_shader_compile run GLSL/HLSL compilation concurrently before
+ * any synchronous LINK_STATUS query stalls the pipeline.
+ */
+export function createPrograms(gl, specs) {
+  gl.getExtension('KHR_parallel_shader_compile');
+
+  const pending = Object.entries(specs).map(([key, spec]) => {
+    const label = spec.label || key;
+    const vert = gl.createShader(gl.VERTEX_SHADER);
+    const frag = gl.createShader(gl.FRAGMENT_SHADER);
+    const program = gl.createProgram();
+    if (!vert || !frag || !program) {
+      if (vert) gl.deleteShader(vert);
+      if (frag) gl.deleteShader(frag);
+      if (program) gl.deleteProgram(program);
+      throw new Error(`Failed to allocate WebGL program (${label})`);
+    }
+    gl.shaderSource(vert, spec.vertex);
+    gl.compileShader(vert);
+    gl.shaderSource(frag, spec.fragment);
+    gl.compileShader(frag);
+    gl.attachShader(program, vert);
+    gl.attachShader(program, frag);
+    gl.linkProgram(program);
+    return { key, label, vert, frag, program, vertex: spec.vertex, fragment: spec.fragment };
+  });
+
+  const out = {};
+  try {
+    for (const item of pending) {
+      const linked = gl.getProgramParameter(item.program, gl.LINK_STATUS);
+      if (!linked) {
+        if (!gl.getShaderParameter(item.vert, gl.COMPILE_STATUS)) {
+          const info = gl.getShaderInfoLog(item.vert) || 'Unknown shader compile error';
+          console.error(`[Takibi GLSL Error: ${item.label}:vert]\n${formatShaderError(item.vertex, info)}`);
+          throw new Error(`GLSL compilation failed (${item.label}:vert): ${info}`);
+        }
+        if (!gl.getShaderParameter(item.frag, gl.COMPILE_STATUS)) {
+          const info = gl.getShaderInfoLog(item.frag) || 'Unknown shader compile error';
+          console.error(`[Takibi GLSL Error: ${item.label}:frag]\n${formatShaderError(item.fragment, info)}`);
+          throw new Error(`GLSL compilation failed (${item.label}:frag): ${info}`);
+        }
+        const info = gl.getProgramInfoLog(item.program) || 'Unknown program link error';
+        console.error(`[Takibi Program Link Error: ${item.label}]\n${info}`);
+        throw new Error(`GLSL link failed (${item.label}): ${info}`);
+      }
+      gl.deleteShader(item.vert);
+      gl.deleteShader(item.frag);
+      item.vert = null;
+      item.frag = null;
+
+      const uniformCache = new Map();
+      const prog = item.program;
+      out[item.key] = {
+        program: prog,
+        label: item.label,
+        uniform(name) {
+          if (!uniformCache.has(name)) {
+            uniformCache.set(name, gl.getUniformLocation(prog, name));
+          }
+          return uniformCache.get(name);
+        },
+        destroy() {
+          gl.deleteProgram(prog);
+        },
+      };
+    }
+  } catch (err) {
+    for (const item of pending) {
+      if (item.vert) gl.deleteShader(item.vert);
+      if (item.frag) gl.deleteShader(item.frag);
+      if (!out[item.key]) gl.deleteProgram(item.program);
+    }
+    for (const built of Object.values(out)) built.destroy();
+    throw err;
+  }
+
+  return out;
+}
+
 export function createRenderTarget(gl, width, height, { hdr = true, filter = gl.LINEAR } = {}) {
   const w = Math.max(1, Math.floor(width));
   const h = Math.max(1, Math.floor(height));

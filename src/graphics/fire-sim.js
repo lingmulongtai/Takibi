@@ -1,5 +1,5 @@
 import { FIREWOOD_UNIFORMS, bindFirewood } from './shaders/firewood.js';
-import { createProgram, createRenderTarget } from './gl-utils.js';
+import { createPrograms, createRenderTarget } from './gl-utils.js';
 import { FULLSCREEN_VERTEX_SHADER } from './shaders/common.js';
 
 /**
@@ -363,7 +363,7 @@ void main() {
 `;
 
 export class FireFluidSim {
-  constructor(gl, noiseTex, width = 240, height = 208) {
+  constructor(gl, noiseTex, width = 240, height = 208, caps = null) {
     this.gl = gl;
     this.noiseTex = noiseTex;
     this.width = width;
@@ -373,18 +373,21 @@ export class FireFluidSim {
 
     this.vao = gl.createVertexArray();
 
-    this.programs = {
-      emitState: createProgram(gl, FULLSCREEN_VERTEX_SHADER, FORCES_EMIT_STATE_FRAG, 'sim-emit'),
-      forcesVel: createProgram(gl, FULLSCREEN_VERTEX_SHADER, FORCES_VEL_FRAG, 'sim-forces'),
-      curl: createProgram(gl, FULLSCREEN_VERTEX_SHADER, CURL_FRAG, 'sim-curl'),
-      vorticity: createProgram(gl, FULLSCREEN_VERTEX_SHADER, VORTICITY_FRAG, 'sim-vort'),
-      divergence: createProgram(gl, FULLSCREEN_VERTEX_SHADER, DIVERGENCE_FRAG, 'sim-div'),
-      pressure: createProgram(gl, FULLSCREEN_VERTEX_SHADER, PRESSURE_FRAG, 'sim-press'),
-      gradSub: createProgram(gl, FULLSCREEN_VERTEX_SHADER, GRAD_SUBTRACT_FRAG, 'sim-grad'),
-      advect: createProgram(gl, FULLSCREEN_VERTEX_SHADER, ADVECT_FRAG, 'sim-advect'),
-    };
+    this.programs = createPrograms(gl, {
+      emitState: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: FORCES_EMIT_STATE_FRAG, label: 'sim-emit' },
+      forcesVel: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: FORCES_VEL_FRAG, label: 'sim-forces' },
+      curl: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: CURL_FRAG, label: 'sim-curl' },
+      vorticity: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: VORTICITY_FRAG, label: 'sim-vort' },
+      divergence: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: DIVERGENCE_FRAG, label: 'sim-div' },
+      pressure: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: PRESSURE_FRAG, label: 'sim-press' },
+      gradSub: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: GRAD_SUBTRACT_FRAG, label: 'sim-grad' },
+      advect: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: ADVECT_FRAG, label: 'sim-advect' },
+    });
 
-    const opts = { hdr: true, filter: gl.LINEAR };
+    const opts = {
+      hdr: caps ? caps.supportsHalfFloatFBO : true,
+      filter: caps && !caps.supportsFloatLinear ? gl.NEAREST : gl.LINEAR,
+    };
     this.vel = [
       createRenderTarget(gl, width, height, opts),
       createRenderTarget(gl, width, height, opts),

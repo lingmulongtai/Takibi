@@ -1,6 +1,6 @@
 import {
   createWebGL2Context,
-  createProgram,
+  createPrograms,
   createRenderTarget,
   createMRTRenderTarget,
   createEmptyVAO,
@@ -59,26 +59,16 @@ export class TakibiPipeline {
 
     this.vao = createEmptyVAO(gl);
 
-    // Compile all pipeline shader programs
-    this.programs = {
-      bake: createProgram(gl, FULLSCREEN_VERTEX_SHADER, BAKE_STATIC_FRAGMENT_SHADER, 'bake'),
-      scene: createProgram(gl, FULLSCREEN_VERTEX_SHADER, SCENE_FRAGMENT_SHADER, 'scene'),
-      dof: createProgram(gl, FULLSCREEN_VERTEX_SHADER, DOF_FRAGMENT_SHADER, 'dof'),
-      bright: createProgram(gl, FULLSCREEN_VERTEX_SHADER, BRIGHT_PASS_FRAGMENT_SHADER, 'bright'),
-      downsample: createProgram(
-        gl,
-        FULLSCREEN_VERTEX_SHADER,
-        BLOOM_DOWNSAMPLE_FRAGMENT_SHADER,
-        'bloom-down',
-      ),
-      upsample: createProgram(
-        gl,
-        FULLSCREEN_VERTEX_SHADER,
-        BLOOM_UPSAMPLE_FRAGMENT_SHADER,
-        'bloom-up',
-      ),
-      composite: createProgram(gl, FULLSCREEN_VERTEX_SHADER, COMPOSITE_FRAGMENT_SHADER, 'composite'),
-    };
+    // Compile all pipeline shader programs in parallel where KHR_parallel_shader_compile is supported
+    this.programs = createPrograms(gl, {
+      bake: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: BAKE_STATIC_FRAGMENT_SHADER, label: 'bake' },
+      scene: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: SCENE_FRAGMENT_SHADER, label: 'scene' },
+      dof: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: DOF_FRAGMENT_SHADER, label: 'dof' },
+      bright: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: BRIGHT_PASS_FRAGMENT_SHADER, label: 'bright' },
+      downsample: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: BLOOM_DOWNSAMPLE_FRAGMENT_SHADER, label: 'bloom-down' },
+      upsample: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: BLOOM_UPSAMPLE_FRAGMENT_SHADER, label: 'bloom-up' },
+      composite: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: COMPOSITE_FRAGMENT_SHADER, label: 'composite' },
+    });
 
     // Generate startup GPU procedural textures
     const beach = createBeachTerrainTexture(gl, caps.supportsFloatLinear);
@@ -93,7 +83,7 @@ export class TakibiPipeline {
     this.sparks.setActiveLimit(this.quality.sparkCount);
 
     // Real-time GPU Navier-Stokes buoyant fire & smoke fluid simulator (240x208 pre-warmed to equilibrium)
-    this.fireSim = new FireFluidSim(gl, this.textures.noise, 240, 208);
+    this.fireSim = new FireFluidSim(gl, this.textures.noise, 240, 208, caps);
     this.firewood.pack();
     this.fireSim.warmUp(this.firewood);
 
@@ -196,6 +186,8 @@ export class TakibiPipeline {
     for (const rt of this.targets.bloomDown) rt.destroy();
     for (const rt of this.targets.bloomUp) rt.destroy();
     this.targets.gBuffer = null;
+    this.targets.scene = null;
+    this.targets.sparks = null;
     this.targets.dof = null;
     this.targets.bloomDown = [];
     this.targets.bloomUp = [];
@@ -351,6 +343,7 @@ export class TakibiPipeline {
     gl.uniform1f(sceneProg.uniform('uWindGust'), windGust);
     gl.uniform1f(sceneProg.uniform('uSkyExposure'), this.mood.skyExposure);
     gl.uniform1f(sceneProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
+    gl.uniform1f(sceneProg.uniform('uAmbientBoost'), this.mood.ambientBoost);
     gl.uniform1f(sceneProg.uniform('uFireGain'), this.mood.fireGain);
     gl.uniform1f(sceneProg.uniform('uStarVisibility'), this.mood.starVisibility);
 

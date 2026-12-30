@@ -1,5 +1,5 @@
 import { COMMON_GLSL, CAMERA_SHARED_GLSL } from './common.js';
-import { SKY_OCEAN_GLSL } from './sky-ocean.js';
+import { SKY_GLSL, SKY_OCEAN_GLSL } from './sky-ocean.js';
 import { SAND_GLSL } from './sand.js';
 import { FIREWOOD_GLSL } from './firewood.js';
 import { WOOD_GLSL } from './wood.js';
@@ -30,7 +30,7 @@ uniform sampler2D uNoiseTex;
 uniform sampler2D uBlueNoiseTex;
 
 ${COMMON_GLSL}
-${SKY_OCEAN_GLSL}
+${SKY_GLSL}
 ${SAND_GLSL}
 ${WOOD_GLSL}
 ${CAMERA_SHARED_GLSL}
@@ -520,6 +520,7 @@ ${SKY_OCEAN_GLSL}
 ${CAMERA_SHARED_GLSL}
 
 uniform float uStoke;
+uniform float uAmbientBoost;
 uniform float uFireGain;
 uniform float uWindGust;
 uniform float uPower;
@@ -548,6 +549,12 @@ void main() {
   vec3 fireMainCol = vec3(1.0, 0.30, 0.038) * (8.2 * flk * uFireGain);
 
   vec3 color = vec3(0.0);
+  bool needOcean = false;
+  bool oceanIsOpenBg = false;
+  vec3 oceanRd = rd;
+  float oceanShoreMin = 5.10;
+  float oceanMaxT = 240.0;
+  float oceanBlend = 1.0;
 
   if (sceneDepth < 50.0) {
     // --- SOLID SAND / STONE / CHARCOAL PIXEL (0 raymarch steps, 0 shadow steps!) ---
@@ -590,7 +597,7 @@ void main() {
         vec3 reflDir = reflect(rd, wetN);
         reflDir.y = max(reflDir.y, 0.01);
         float wetFres = (0.025 + 0.975 * pow(1.0 - max(dot(wetN, -rd), 0.0), 4.6)) * filmWetness;
-        vec3 wetSkyRefl = evaluateSky(normalize(reflDir), uTime);
+        vec3 wetSkyRefl = evaluateSkyBase(normalize(reflDir), uTime, false);
         color = mix(color, wetSkyRefl * 0.72, wetFres * 0.56);
 
         // Anisotropic vertically-stretched live campfire reflection shimmering across wet beach sand
@@ -613,14 +620,12 @@ void main() {
       vec3 foamTint = mix(vec3(0.24, 0.34, 0.54), vec3(0.60, 0.66, 0.78), smoothstep(-2.4, 3.0, p.x)) * uSkyExposure;
       color = mix(color, foamTint, saturate(lipFoam * 0.90));
 
-      // Smoothly feather wet shoreline contact into live 3D raymarched ocean waves!
+      // Smoothly feather wet shoreline contact into live 3D raymarched ocean waves (single shared call site!)
       if (p.z > shoreCurve - 0.22 && rd.y < -0.0002) {
-        float tOcean = 1e5;
-        if (marchOcean3D(ro, rd, 5.45, sceneDepth + 0.35, uTime, tOcean)) {
-          float oceanBlend = smoothstep(shoreCurve - 0.18, shoreCurve + 0.50, p.z);
-          vec3 oceanEdgeCol = shadeOcean(ro, rd, tOcean, uTime, fireMainPos, fireMainCol);
-          color = mix(color, oceanEdgeCol, oceanBlend);
-        }
+        needOcean = true;
+        oceanShoreMin = 5.45;
+        oceanMaxT = sceneDepth + 0.35;
+        oceanBlend = smoothstep(shoreCurve - 0.18, shoreCurve + 0.50, p.z);
       }
     }
   } else {
@@ -635,13 +640,28 @@ void main() {
       bgRd = normalize(rd + vec3((hz1 * 0.0038 + hz2 * 0.0016), hz1 * 0.00055, 0.0) * uPower * hazeZone * (1.0 + uStoke * 0.35));
     }
 
-    float tOcean = 1e5;
-    if (bgRd.y < -0.0002 && marchOcean3D(ro, bgRd, 5.10, 240.0, uTime, tOcean)) {
-      sceneDepth = tOcean;
-      color = shadeOcean(ro, bgRd, tOcean, uTime, fireMainPos, fireMainCol);
-    } else {
+    oceanRd = bgRd;
+    oceanIsOpenBg = true;
+    needOcean = (bgRd.y < -0.0002);
+    if (!needOcean) {
       sceneDepth = 200.0;
       color = evaluateSky(bgRd, uTime);
+    }
+  }
+
+  if (needOcean) {
+    float tOcean = 1e5;
+    if (marchOcean3D(ro, oceanRd, oceanShoreMin, oceanMaxT, uTime, tOcean)) {
+      vec3 oceanCol = shadeOcean(ro, oceanRd, tOcean, uTime, fireMainPos, fireMainCol);
+      if (oceanIsOpenBg) {
+        sceneDepth = tOcean;
+        color = oceanCol;
+      } else {
+        color = mix(color, oceanCol, oceanBlend);
+      }
+    } else if (oceanIsOpenBg) {
+      sceneDepth = 200.0;
+      color = evaluateSky(oceanRd, uTime);
     }
   }
 

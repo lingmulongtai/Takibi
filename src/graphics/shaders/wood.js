@@ -1,4 +1,10 @@
 export const TIMBER_GLSL = /* glsl */ `
+vec3 hash33Char(vec3 p3) {
+  p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yxz + 33.33);
+  return fract((p3.xxy + p3.yxx) * p3.zyx);
+}
+
 // Domain-warped 3D cellular fissure pattern for irregular alligator-char (ワニ皮炭化) scales
 vec2 charCellPattern(vec3 p) {
   vec3 warp = vec3(
@@ -17,11 +23,7 @@ vec2 charCellPattern(vec3 p) {
       for (int i = -1; i <= 1; i++) {
         if (abs(i) + abs(j) + abs(k) > 2) continue;
         vec3 g = vec3(float(i), float(j), float(k));
-        vec3 rnd = vec3(
-          hash13(n + g + vec3(1.7, 3.1, 5.9)),
-          hash13(n + g + vec3(11.3, 7.7, 2.3)),
-          hash13(n + g + vec3(23.1, 13.7, 17.9))
-        );
+        vec3 rnd = hash33Char(n + g + vec3(1.7, 3.1, 5.9));
         vec3 r = g + 0.06 + 0.88 * rnd - f;
         float d = dot(r, r);
         if (d < d1) {
@@ -98,13 +100,26 @@ float woodBoundDist(vec3 p) {
   return length(p - WOOD_BOUND_CENTER) - WOOD_BOUND_RADIUS;
 }
 
+float sdHearthStoneFast(vec3 p, vec3 center, vec3 radii) {
+  vec3 q = p - center;
+  return (length(q / radii) - 1.0) * min(radii.x, min(radii.y, radii.z));
+}
+
+float mapHearthStonesShadow(vec3 p) {
+  float d = sdHearthStoneFast(p, vec3(-0.34, -0.032, -0.26), vec3(0.064, 0.026, 0.048));
+  d = min(d, sdHearthStoneFast(p, vec3(0.28, -0.033, -0.24), vec3(0.058, 0.024, 0.042)));
+  d = min(d, sdHearthStoneFast(p, vec3(-0.43, -0.034, 0.08), vec3(0.048, 0.022, 0.038)));
+  d = min(d, sdHearthStoneFast(p, vec3(0.42, -0.035, 0.14), vec3(0.056, 0.023, 0.045)));
+  return d;
+}
+
 // Only the fixed coal bed and coastal stones belong in the static cache.
 float mapWoodShadow(vec3 p) {
   vec3 coalCenter = p - vec3(0.0, 0.001, -0.038);
   float dCoalApprox = (length(coalCenter * vec3(0.95, 4.8, 0.95)) - 0.23) * 0.24;
   float d = dCoalApprox;
   if (p.y < 0.06) {
-    d = min(d, mapHearthStones(p));
+    d = min(d, mapHearthStonesShadow(p));
   }
   return d;
 }
