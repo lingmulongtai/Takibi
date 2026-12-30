@@ -183,9 +183,9 @@ void main() {
 
   // Vortex shedding around vertical & crossing charred sticks
   float t1 = 0.0, t2 = 0.0, t3 = 0.0;
-  float dStick1 = segDist2(w, vec2(-0.105, 0.28), vec2(-0.005, 0.79), t1);
-  float dStick2 = segDist2(w, vec2(0.015, 0.31), vec2(0.088, 0.72), t2);
-  float dCross = segDist2(w, vec2(-0.16, 0.35), vec2(0.095, 0.42), t3);
+  float dStick1 = segDist2(w, vec2(-0.090, 0.28), vec2(0.038, 0.514), t1);
+  float dStick2 = segDist2(w, vec2(0.015, 0.31), vec2(0.145, 0.488), t2);
+  float dCross = segDist2(w, vec2(-0.251, 0.142), vec2(0.14, 0.348), t3);
   float stickMask = max(
     1.0 - smoothstep(0.010, 0.028, dStick1),
     max(1.0 - smoothstep(0.009, 0.024, dStick2), 1.0 - smoothstep(0.010, 0.026, dCross))
