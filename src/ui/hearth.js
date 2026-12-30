@@ -1,0 +1,192 @@
+import { FUELS } from '../graphics/hearth.js';
+import { Firewood } from '../graphics/firewood.js';
+
+const byId = id => document.getElementById(id);
+const clamp = value => Math.max(-0.22, Math.min(0.22, value));
+
+export class HearthControls {
+  constructor(pipeline, controls, resetFire) {
+    this.pipeline = pipeline;
+    this.controls = controls;
+    this.resetFire = resetFire;
+    this.kind = 'pine';
+    this.panel = byId('fuel-panel');
+    this.map = byId('layout-map');
+    this.angle = byId('angle');
+    this.previous = null;
+    for (const [id, fuel] of Object.entries(FUELS)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'pill';
+      button.dataset.fuel = id;
+      button.textContent = fuel.label;
+      button.addEventListener('click', () => this.select(id));
+      byId('fuel-options').append(button);
+    }
+    this.select(this.kind);
+    byId('btn-fuel').onclick = () => this.open(this.panel.hidden);
+    byId('build').onclick = byId('start-build').onclick = () => this.begin();
+    byId('fuel-back').onclick = () => this.close();
+    byId('place').onclick = () => this.stoke();
+    byId('undo').onclick = () => {
+      this.pipeline.firewood.logs.pop();
+      this.suggest();
+    };
+    byId('ignite').onclick = () => {
+      if (!this.pipeline.firewood.ignite()) return;
+      this.previous = null;
+      this.pipeline.triggerSparkBurst(8, false, [0, 0.09, 0]);
+      this.close();
+    };
+    this.angle.oninput = () => this.draw();
+    byId('btn-settings').addEventListener('click', () => {
+      if (!this.panel.hidden) this.open(false);
+    }, true);
+    this.map.onpointerdown = event => {
+      this.map.setPointerCapture(event.pointerId);
+      this.position(event);
+    };
+    this.map.onpointermove = event => {
+      if (this.map.hasPointerCapture(event.pointerId)) this.position(event);
+    };
+    this.map.onkeydown = event => {
+      const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+      const delta = offsets[event.key];
+      if (!delta) return;
+      event.preventDefault();
+      this.x = clamp(this.x + delta[0] * 0.01);
+      this.z = clamp(this.z + delta[1] * 0.01);
+      this.draw();
+    };
+    document.addEventListener('keydown', event => {
+      if (!this.panel.hidden && event.key === 'Escape') this.close();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!this.previous && !this.panel.hidden && !this.panel.contains(event.target)
+          && !byId('btn-fuel').contains(event.target)) this.open(false);
+    });
+  }
+
+  select(kind) {
+    this.kind = kind;
+    const { label, hint } = FUELS[kind];
+    byId('selected-fuel').textContent = label;
+    byId('btn-fuel').setAttribute('aria-label', '薪を選ぶ　' + label);
+    byId('fuel-hint').textContent = hint;
+    for (const button of byId('fuel-options').children) {
+      const active = button.dataset.fuel === kind;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    if (this.previous) this.draw();
+  }
+
+  open(show) {
+    this.controls.fuelOpen = show;
+    if (show) this.controls.setDrawerOpen(false);
+    else this.controls.notifyActivity();
+    this.panel.hidden = !show;
+    byId('btn-fuel').setAttribute('aria-expanded', String(show));
+    byId('build').hidden = !!this.previous;
+    byId('placement').hidden = !this.previous;
+    byId('fuel-back').textContent = this.previous ? '元の焚き火に戻る' : '閉じる';
+    byId('fuel-title').textContent = '薪を選ぶ';
+    document.body.classList.toggle('building', !!this.previous);
+  }
+
+  begin() {
+    // Park the live fire unchanged, so leaving the editor costs no fuel.
+    this.previous = { firewood: this.pipeline.firewood, kind: this.kind };
+    this.pipeline.setFirewood(new Firewood(this.previous.firewood.heightAt, false));
+    this.resetFire(0);
+    this.open(true);
+    this.suggest();
+    this.select('twig');
+    this.map.focus();
+  }
+
+  close() {
+    if (this.previous) {
+      const { firewood, kind } = this.previous;
+      this.previous = null;
+      this.pipeline.setFirewood(firewood);
+      this.resetFire(firewood.power);
+      this.select(kind);
+    }
+    this.open(false);
+    if (document.body.classList.contains('sound-locked')) byId('sound-prompt').focus();
+    else byId('btn-stoke').focus();
+  }
+
+  stoke() {
+    const wood = this.pipeline.firewood;
+    if (!this.previous) {
+      if (!this.panel.hidden) this.open(false);
+      return wood.add(this.kind);
+    }
+    if (wood.add(this.kind, { x: this.x, z: this.z, yaw: this.yaw })) this.suggest();
+  }
+
+  suggest() {
+    const n = this.pipeline.firewood.logs.length;
+    const offset = n % 2 ? 0.085 : -0.085;
+    const across = n % 4 < 2;
+    this.x = across ? 0 : offset;
+    this.z = across ? offset : 0;
+    this.angle.value = across ? 0 : 90;
+    byId('fuel-title').textContent = '薪を組む　' + n + '本';
+    byId('ignite').disabled = byId('undo').disabled = n === 0;
+    byId('place').disabled = this.pipeline.firewood.full;
+    this.draw();
+  }
+
+  get yaw() { return Number(this.angle.value) * Math.PI / 180; }
+
+  position(event) {
+    const rect = this.map.getBoundingClientRect();
+    this.x = clamp(((event.clientX - rect.left) / rect.width - 0.5) * 0.96);
+    this.z = clamp((0.5 - (event.clientY - rect.top) / rect.height) * 0.96);
+    this.draw();
+  }
+
+  update() {
+    const full = this.pipeline.firewood.full;
+    const stoke = byId('btn-stoke');
+    if (stoke.disabled !== full) {
+      stoke.disabled = full;
+      stoke.title = full ? '薪が燃えて隙間ができるまでお待ちください' : '薪をくべる (Space)';
+      stoke.querySelector('span').textContent = full ? '満杯' : '薪をくべる';
+    }
+    if (this.previous) this.draw();
+  }
+
+  draw() {
+    const ctx = this.map.getContext('2d');
+    // Top view matches the main camera: positive z points towards the sea.
+    ctx.setTransform(300, 0, 0, -300, 144, 144);
+    ctx.fillStyle = '#101421';
+    ctx.fillRect(-0.48, -0.48, 0.96, 0.96);
+    ctx.fillStyle = '#302c32';
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.235, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.lineCap = 'round';
+    function beam(x, z, u, v, radius, color) {
+      ctx.lineWidth = radius * 2;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x, z);
+      ctx.lineTo(u, v);
+      ctx.stroke();
+    }
+    for (const { a, b, radius } of this.pipeline.firewood.logs) {
+      beam(a[0], a[2], b[0], b[2], radius, '#a78a72');
+      beam(a[0], a[2], b[0], b[2], radius * 0.78, '#60483d');
+    }
+    const fuel = FUELS[this.kind];
+    const dx = Math.cos(this.yaw) * fuel.length / 2;
+    const dz = Math.sin(this.yaw) * fuel.length / 2;
+    beam(this.x - dx, this.z - dz, this.x + dx, this.z + dz, fuel.radius, '#ffb26b');
+    if (byId('degrees').value !== this.angle.value + '°') byId('degrees').value = this.angle.value + '°';
+  }
+}

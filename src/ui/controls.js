@@ -175,6 +175,7 @@ export class ControlsController {
   }
 
   toggleZen() {
+    if (document.body.classList.contains('building')) return;
     this.zenHidden = !this.zenHidden;
     document.body.classList.toggle('ui-hidden', this.zenHidden);
     if (this.zenHidden) {
@@ -197,7 +198,7 @@ export class ControlsController {
     document.body.classList.remove('ui-idle');
     if (this.idleTimer) window.clearTimeout(this.idleTimer);
 
-    if (this.drawerOpen) return;
+    if (this.drawerOpen || this.fuelOpen) return;
 
     this.idleTimer = window.setTimeout(() => {
       if (!this.drawerOpen && !document.body.classList.contains('sound-locked')) {

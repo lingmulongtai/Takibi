@@ -53,6 +53,7 @@ export class InteractionController {
 
     const key = event.key.toLowerCase();
     if (key === ' ') {
+      if (event.target.closest?.('#fuel-panel button, #btn-fuel, #start-build')) return;
       event.preventDefault();
       if (!event.repeat) this.callbacks.onStoke?.();
     } else if (key === 'm') {

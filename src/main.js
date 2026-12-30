@@ -1,3 +1,4 @@
+import { HearthControls } from './ui/hearth.js';
 import { QUALITY_PRESETS, MOOD_PRESETS, DEFAULT_STATE } from './config.js';
 import { TakibiPipeline } from './graphics/pipeline.js';
 import { SoundscapeController } from './audio/soundscape.js';
@@ -56,7 +57,7 @@ function bootstrap() {
 
   let stokeEnergy = 0;
 
-  const triggerStoke = () => pipeline.firewood.add();
+  const triggerStoke = () => hearth.stoke();
   const onLogImpact = (point, event) => {
     const broken = event === 'break';
     stokeEnergy = Math.min(1.0, stokeEnergy + (broken ? 0.18 : 0.68));
@@ -113,9 +114,18 @@ function bootstrap() {
 
   controls.setResolutionReadout(quality.label, pipeline.renderWidth, pipeline.renderHeight);
 
+  const hearth = new HearthControls(pipeline, controls, power => {
+    stokeEnergy = 0;
+    soundscape.setFirePower(power);
+  });
+
   const interaction = new InteractionController(canvas, {
     onUserActivity: () => controls.notifyActivity(),
     onCanvasTap: ({ nearFire }) => {
+      if (!pipeline.firewood.lit) {
+        if (nearFire) triggerStoke();
+        return;
+      }
       if (!soundscape.unlocked) {
         enableSound();
         if (nearFire) triggerStoke();
@@ -166,6 +176,7 @@ function bootstrap() {
     const elapsed = (now - startTime) * 0.001;
 
     pipeline.firewood.advance(dt, onLogImpact);
+    hearth.update();
 
     // Smooth exponential decay of manual stoke boost
     stokeEnergy *= Math.exp(-dt * 0.72);
