@@ -162,7 +162,7 @@ export class TakibiPipeline {
     this.displayWidth = displayW;
     this.displayHeight = displayH;
     // Frame the hearth more tightly in landscape, retaining the side logs on phones.
-    this.focal = Math.min(2.38, 1.16 + 1.08 * renderW / renderH);
+    this.focal = Math.min(2.38, 3.0 * renderW / renderH);
     this.renderWidth = renderW;
     this.renderHeight = renderH;
 
