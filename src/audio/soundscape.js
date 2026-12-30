@@ -94,7 +94,7 @@ export class SoundscapeController {
     this.fireGain = ctx.createGain();
     this.fireGain.gain.value = this.power ?? 1;
     this.fireGain.connect(warmth);
-    this.fireSynth = new FireSynthesizer(ctx, brown, pink, this.fireGain);
+    this.fireSynth = new FireSynthesizer(ctx, brown, pink, this.fireGain, warmth);
     this.fireSynth.setPower(this.power ?? 1);
     this.fireSynth.setFireVolume(this.volumes.fire);
     this.fireSynth.setCrackleVolume(this.volumes.crackle);
@@ -168,6 +168,18 @@ export class SoundscapeController {
   triggerStoke() {
     if (this.fireSynth && this.unlocked && !this.muted) {
       this.fireSynth.triggerStoke();
+    }
+  }
+
+  triggerBreak(strength = 0.8) {
+    if (this.fireSynth && this.unlocked && !this.muted) {
+      this.fireSynth.triggerBreak(strength);
+    }
+  }
+
+  triggerWoodKnock(strength = 0.8) {
+    if (this.fireSynth && this.unlocked && !this.muted) {
+      this.fireSynth.triggerWoodKnock(strength);
     }
   }
 

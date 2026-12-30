@@ -8,9 +8,10 @@ import { createCrackleImpulsePool, createOutdoorCoastalIR } from './noise-buffer
  * 4. Stereo outdoor sand/log early reflections + subtle camera-parallax head panning
  */
 export class FireSynthesizer {
-  constructor(ctx, brownBuffer, pinkBuffer, destination) {
+  constructor(ctx, brownBuffer, pinkBuffer, destination, woodDestination = destination) {
     this.ctx = ctx;
     this.destination = destination;
+    this.woodDestination = woodDestination;
     this.impulses = createCrackleImpulsePool(ctx);
 
     this.fireLevel = 0.82;
@@ -218,6 +219,8 @@ export class FireSynthesizer {
     if (!this.running) return;
     const now = this.ctx.currentTime;
 
+    this.rumbleLP.frequency.cancelScheduledValues(now);
+    this.rumbleLP.frequency.setValueAtTime(this.rumbleLP.frequency.value, now);
     this.rumbleLP.frequency.setTargetAtTime(360, now, 0.08);
     this.rumbleLP.frequency.setTargetAtTime(190, now + 0.60, 0.48);
 
@@ -234,6 +237,45 @@ export class FireSynthesizer {
     if (Math.random() < 0.65) {
       this._playImpulse('coal', now + 0.75 + Math.random() * 0.45, 0.35 + Math.random() * 0.25);
     }
+  }
+
+  triggerBreak(strength = 0.8) {
+    if (!this.running || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const s = Math.max(0.25, Math.min(1.1, strength));
+    this._playImpulse('pop', now + 0.01, 0.76 * s);
+    this._playImpulse('crackle', now + 0.045, 0.55 * s);
+    this._playImpulse('coal', now + 0.14 + Math.random() * 0.12, 0.52 * s);
+  }
+
+  triggerWoodKnock(strength = 0.8) {
+    if (!this.running || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const s = Math.max(0.2, Math.min(1.0, strength));
+    const bank = this.impulses.pops;
+    const buffer = bank[Math.floor(Math.random() * bank.length)];
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = 0.56 + Math.random() * 0.22;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 460 + Math.random() * 240;
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.42 * s * Math.max(0.35, this.crackleLevel);
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = (Math.random() * 2 - 1) * 0.24;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(panner);
+    panner.connect(this.woodDestination);
+    src.start(now + 0.005);
   }
 
   setPower(power) {
