@@ -21,7 +21,7 @@ function piece(kind, a, b, seed, radius = FUELS[kind].radius) {
     kind, a, b, prevA: [...a], prevB: [...b], length, seed,
     age: 0, roll: seed * 2.4, spin: 0, initialRadius: radius, radius,
     burn: 0, heat: 0, neighbourHeat: 0, load: 0, landed: false, fragment: false,
-    settleImpact: 0,
+    settleImpact: 0, settlePoint: null,
     invMass: computeInvMass(kind, length, radius, radius),
   };
 }
@@ -66,7 +66,11 @@ function contact(a, t, b, u, normal, depth) {
     a.landed = true;
     a.impact = point.map((v, k) => v - normal[k] * a.radius);
   } else if (approach < -0.58 * STEP && a.age > 0.25) {
-    a.settleImpact = Math.max(a.settleImpact, Math.min(1, -approach / (2.6 * STEP)));
+    const strength = Math.min(1, -approach / (2.6 * STEP));
+    if (strength > a.settleImpact) {
+      a.settleImpact = strength;
+      a.settlePoint = point.map((v, k) => v - normal[k] * a.radius);
+    }
   }
 }
 
@@ -161,44 +165,78 @@ export class Firewood {
     return true;
   }
 
+  _floorAt(x, z) {
+    const coals = 0.050 * Math.sqrt(Math.max(0, 1 - (x * x + (z + 0.038) ** 2) / 0.061));
+    let stoneTop = -Infinity;
+    for (let s = 0; s < STONES.length; s++) {
+      const { center, radii } = STONES[s];
+      const sx = (x - center[0]) / radii[0];
+      const sz = (z - center[2]) / radii[2];
+      const sr2 = sx * sx + sz * sz;
+      if (sr2 < 1) {
+        stoneTop = Math.max(stoneTop, center[1] + radii[1] * Math.sqrt(1 - sr2));
+      }
+    }
+    return Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity, stoneTop);
+  }
+
+  _supportAt(x, z, padRadius) {
+    let y = this._floorAt(x, z);
+    for (let i = 0; i < this.logs.length; i++) {
+      const l = this.logs[i];
+      const dx = l.b[0] - l.a[0];
+      const dz = l.b[2] - l.a[2];
+      const len2 = dx * dx + dz * dz;
+      const t = len2 > 1e-8 ? clamp(((x - l.a[0]) * dx + (z - l.a[2]) * dz) / len2) : 0.5;
+      const cx = l.a[0] + dx * t;
+      const cz = l.a[2] + dz * t;
+      const dist = Math.hypot(x - cx, z - cz);
+      const reach = l.radius + padRadius;
+      if (dist < reach) {
+        const cy = l.a[1] + (l.b[1] - l.a[1]) * t;
+        const arc = Math.sqrt(Math.max(0, reach * reach - dist * dist));
+        y = Math.max(y, cy + arc - padRadius);
+      }
+    }
+    return y;
+  }
+
   add(kind = 'pine', placement) {
     if (this.full || this.cooling) return false;
     const species = Object.prototype.hasOwnProperty.call(FUELS, kind) ? kind : 'pine';
     const fuel = FUELS[species];
     const i = this.sequence++;
     const sign = i % 2 ? -1 : 1;
-    const yaw = placement?.yaw ?? [0.28, -0.65, 0.88, -0.25, 0.52, -0.98][i % 6];
+    const rawYaw = placement?.yaw;
+    const yaw = Number.isFinite(rawYaw) ? rawYaw : [0.28, -0.65, 0.88, -0.25, 0.52, -0.98][i % 6];
     const speed = [1.43, 1.07, 1.36, 1.42, 1.12, 1.48][i % 6];
-    const pitch = placement?.pitch ?? 0;
+    const rawPitch = placement?.pitch;
+    const pitch = Number.isFinite(rawPitch) ? Math.max(-1.3, Math.min(1.3, rawPitch)) : 0;
     const rise = fuel.length * 0.5 * Math.sin(pitch);
     const half = fuel.length * (placement ? 0.5 * Math.cos(pitch) : 0.47 + 0.04 * Math.sin(i * 3.7));
-    let top;
+    let end;
     if (placement) {
-      const dx = Math.abs(half * Math.cos(yaw));
-      const dz = Math.abs(half * Math.sin(yaw));
-      top = Math.max(
-        this.heightAt(placement.x, placement.z),
-        this.heightAt(placement.x - dx, placement.z - dz),
-        this.heightAt(placement.x + dx, placement.z + dz),
-        0.055,
-      );
-      for (const l of this.logs) {
-        const pad = l.radius + fuel.radius;
-        if (placement.x + dx >= Math.min(l.a[0], l.b[0]) - pad &&
-            placement.x - dx <= Math.max(l.a[0], l.b[0]) + pad &&
-            placement.z + dz >= Math.min(l.a[2], l.b[2]) - pad &&
-            placement.z - dz <= Math.max(l.a[2], l.b[2]) + pad) {
-          top = Math.max(top, Math.max(l.a[1], l.b[1]) + l.radius);
-        }
+      const px = Number.isFinite(placement.x) ? placement.x : 0;
+      const pz = Number.isFinite(placement.z) ? placement.z : 0;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      // Sample support heights along the beam so inclined logs rest against
+      // existing timber while their lower end sits just above the beach.
+      let centerY = -Infinity;
+      for (let k = -2; k <= 2; k++) {
+        const s = k * 0.5;
+        const sx = px + s * half * cosY;
+        const sz = pz + s * half * sinY;
+        const support = this._supportAt(sx, sz, fuel.radius);
+        const clearance = Math.abs(pitch) > 0.02 ? 0.016 : 0.032;
+        centerY = Math.max(centerY, support + fuel.radius + clearance - s * rise);
       }
+      end = s => [px + s * half * cosY, centerY + s * rise, pz + s * half * sinY];
     } else {
-      top = this.logs.reduce((y, l) => Math.max(y, Math.max(l.a[1], l.b[1]) + l.radius), 0.09);
+      const top = this.logs.reduce((y, l) => Math.max(y, Math.max(l.a[1], l.b[1]) + l.radius), 0.09);
+      end = s => [sign * 0.155 + s * half * Math.cos(yaw), Math.max(0.98, top + 0.18) + s * sign * 0.072,
+        -0.42 + s * half * Math.sin(yaw)];
     }
-    const end = s => placement
-      ? [placement.x + s * half * Math.cos(yaw), top + fuel.radius + 0.035 + Math.abs(rise) + s * rise,
-         placement.z + s * half * Math.sin(yaw)]
-      : [sign * 0.155 + s * half * Math.cos(yaw), Math.max(0.98, top + 0.18) + s * sign * 0.072,
-         -0.42 + s * half * Math.sin(yaw)];
     const log = piece(species, end(-1), end(1), i % 97 + 1);
     if (!placement) {
       const previous = (p, s) => [p[0] + sign * 0.48 * STEP,
@@ -212,6 +250,7 @@ export class Firewood {
   }
 
   advance(dt, onImpact, onWoodSound) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
     this.accumulator += Math.min(dt, 0.1);
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
@@ -220,13 +259,15 @@ export class Firewood {
   }
 
   pack() {
-    this.logs.forEach((log, i) => {
+    const count = Math.min(this.logs.length, MAX_LOGS);
+    for (let i = 0; i < count; i++) {
+      const log = this.logs[i];
       this.endsA.set(log.a, i * 4);
       this.endsA[i * 4 + 3] = log.radius;
       this.endsB.set(log.b, i * 4);
       this.endsB[i * 4 + 3] = log.burn;
       this.poses.set([log.roll, log.seed, FUELS[log.kind].material, log.heat], i * 4);
-    });
+    }
   }
 
   solve() {
@@ -240,24 +281,12 @@ export class Firewood {
       for (let i = 0; i < this.logs.length; i++) {
         const log = this.logs[i];
         for (let j = 0; j < i; j++) collide(log, this.logs[j]);
-        if (Math.min(log.a[1], log.b[1]) < 0.30) for (let k = 0; k <= 4; k++) {
+        for (let k = 0; k <= 4; k++) {
           const t = k * 0.25;
           const y = log.a[1] + t * (log.b[1] - log.a[1]);
           const x = log.a[0] + t * (log.b[0] - log.a[0]);
           const z = log.a[2] + t * (log.b[2] - log.a[2]);
-          if (y > 0.29) continue;
-          const coals = 0.050 * Math.sqrt(Math.max(0, 1 - (x*x + (z+0.038)**2) / 0.061));
-          let stoneTop = -Infinity;
-          for (let s = 0; s < STONES.length; s++) {
-            const { center, radii } = STONES[s];
-            const sx = (x - center[0]) / radii[0];
-            const sz = (z - center[2]) / radii[2];
-            const sr2 = sx * sx + sz * sz;
-            if (sr2 < 1) {
-              stoneTop = Math.max(stoneTop, center[1] + radii[1] * Math.sqrt(1 - sr2));
-            }
-          }
-          const floor = Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity, stoneTop);
+          const floor = this._floorAt(x, z);
           const depth = floor + log.radius * 0.87 - y;
           if (depth > 0) contact(log, t, null, 0, [0, 1, 0], depth);
         }
@@ -284,12 +313,13 @@ export class Firewood {
       if (log.landed) log.spin *= 0.91;
       if (log.impact) {
         if (this.lit) onImpact?.(log.impact, 'land');
-        else onWoodSound?.('place', 0.85);
+        else onWoodSound?.('place', 0.85, log.impact);
         log.impact = null;
       }
       if (log.settleImpact > 0) {
-        onWoodSound?.('settle', log.settleImpact);
+        onWoodSound?.('settle', log.settleImpact, log.settlePoint);
         log.settleImpact = 0;
+        log.settlePoint = null;
       }
       if (!this.lit || !log.landed) continue;
 
