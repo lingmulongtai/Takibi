@@ -70,7 +70,11 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
     vec3 right = -origin * inv + abs(box * inv);
     float start = max(0.03, max(left.x, max(left.y, left.z)));
     float end = min(depth, min(right.x, min(right.y, right.z)));
-    for (int j = 0; j < 20; j++) {
+    // End-on beams can occupy most of the depth interval. A short fixed
+    // march clips away their far side and leaves isolated flecks above a stack.
+    if (start >= end) continue;
+    float stride = mix(0.83, 1.32, smoothstep(0.78, 0.99, abs(dir.y)));
+    for (int j = 0; j < 52; j++) {
       if (start >= end) break;
       vec3 local = origin + dir * start;
       float d = logSurface(local, halfLen, radius, uLogPose[i]);
@@ -81,7 +85,8 @@ void renderFirewood(vec3 ro, vec3 rd, vec3 light, float flk, inout float depth, 
         frame = basis;
         break;
       }
-      start += d * 0.84;
+      // Approach the cut face conservatively even for nearly axial rays.
+      start += d * (abs(local.y) > halfLen ? 0.83 : stride);
     }
   }
 
