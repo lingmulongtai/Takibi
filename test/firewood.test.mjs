@@ -228,3 +228,40 @@ test('invMass grows finitely during extreme burn, stones support logs and cold k
     assert.ok(resting.invMass < initialInvMass * 30);
   }
 });
+
+test('inclined placement leans against existing logs, arbitrary terrain height settles cleanly and invalid inputs stay safe', () => {
+  const leanSim = new Firewood(() => -0.018, false);
+  assert.ok(leanSim.add('round', { x: 0, z: 0, yaw: Math.PI / 2, pitch: 0 }));
+  run(leanSim, 60);
+  assert.ok(leanSim.add('oak', { x: -0.18, z: 0, yaw: 0, pitch: Math.PI / 5 }));
+  run(leanSim, 120);
+  const leaned = leanSim.logs[1];
+  const pitchDeg = Math.asin((leaned.b[1] - leaned.a[1]) / leaned.length) * 180 / Math.PI;
+  assert.ok(pitchDeg > 18, `expected inclined log to keep leaning (>18 deg), got ${pitchDeg.toFixed(1)}`);
+
+  // Arbitrary high elevation (well above 0.30 m) must settle without bouncing or tunneling.
+  const highSim = new Firewood(() => 1.5, false);
+  assert.ok(highSim.add('round', { x: NaN, z: Infinity, yaw: NaN, pitch: NaN }));
+  run(highSim, 150);
+  const log = highSim.logs[0];
+  const expectedY = 1.5 + log.radius * 0.87;
+  for (const end of [log.a, log.b]) {
+    assert.ok(Math.abs(end[1] - expectedY) < 0.002, `expected ${expectedY}, got ${end[1]}`);
+  }
+  highSim.advance(NaN);
+  highSim.advance(-1);
+  highSim.advance(0);
+  highSim.pack();
+  assert.ok([...highSim.endsA, ...highSim.endsB, ...highSim.poses].every(Number.isFinite));
+
+  // Collapse re-impacts report finite contact coordinates for sparks/sound.
+  const collapseSim = new Firewood(() => -0.018, true);
+  const settlePoints = [];
+  for (let i = 0; i < 60 * 35; i++) {
+    collapseSim.advance(1 / 60, null, (kind, str, pt) => {
+      if (kind === 'settle' && pt) settlePoints.push({ str, pt });
+    });
+  }
+  assert.ok(settlePoints.length > 0, 'expected collapse settle re-impacts with coordinates');
+  assert.ok(settlePoints.every(({ str, pt }) => Number.isFinite(str) && pt.length === 3 && pt.every(Number.isFinite)));
+});
