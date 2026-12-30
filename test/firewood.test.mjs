@@ -183,3 +183,19 @@ test('the pile accepts more than six additions and never evicts a live piece', (
   sim.pack();
   assert.ok([...sim.endsA, ...sim.endsB, ...sim.poses].every(Number.isFinite));
 });
+
+test('heavy logs settle on elevated terrain without tunneling and unknown fuel falls back safely', () => {
+  const sim = new Firewood(() => 0.20, false);
+  assert.ok(sim.add('unknown-fuel', { x: 0.9, z: 0, yaw: 0, pitch: 0 }));
+  assert.equal(sim.logs[0].kind, 'pine');
+  run(sim, 30);
+  assert.ok(sim.add('round', { x: 1.4, z: 0, yaw: 0, pitch: 0 }));
+  const heavy = sim.logs[1];
+  run(sim, 150);
+  const expected = 0.20 + heavy.radius * 0.87;
+  for (const end of [heavy.a, heavy.b]) {
+    assert.ok(Math.abs(end[1] - expected) < 0.002, `expected ${expected}, got ${end[1]}`);
+  }
+  sim.pack();
+  assert.ok([...sim.endsA, ...sim.endsB, ...sim.poses].every(Number.isFinite));
+});

@@ -74,8 +74,8 @@ function collide(a, b) {
   const dx = dot(d, x), dy = dot(d, y);
   const det = xx * yy - xy * xy;
   let t = det > 1e-10 ? clamp((xy * dy - yy * dx) / det) : 0;
-  const u = clamp((xy * t + dy) / yy);
-  t = clamp((xy * u - dx) / xx);
+  const u = clamp((xy * t + dy) / Math.max(yy, 1e-12));
+  t = clamp((xy * u - dx) / Math.max(xx, 1e-12));
   const nx = d[0] + t*x[0] - u*y[0];
   const ny = d[1] + t*x[1] - u*y[1];
   const nz = d[2] + t*x[2] - u*y[2];
@@ -98,7 +98,7 @@ function integrate(p, prev) {
 // Cut a burnt beam without giving its fragments a spurious separation impulse.
 // Both endpoints inherit the parent velocity field, including rotation.
 function fracture(log, t) {
-  const gap = log.radius / log.length;
+  const gap = Math.min(log.radius / Math.max(log.length, 1e-5), Math.min(t, 1 - t) * 0.45);
   return [[0, t - gap], [t + gap, 1]].map(([lo, hi]) => {
     const part = piece(log.kind, lerp(log.a, log.b, lo), lerp(log.a, log.b, hi),
       log.seed, log.initialRadius);
@@ -148,7 +148,8 @@ export class Firewood {
 
   add(kind = 'pine', placement) {
     if (this.full || this.logs.some(l => !l.landed && l.age < 0.18)) return false;
-    const fuel = FUELS[kind];
+    const species = Object.prototype.hasOwnProperty.call(FUELS, kind) ? kind : 'pine';
+    const fuel = FUELS[species];
     const i = this.sequence++;
     const sign = i % 2 ? -1 : 1;
     const yaw = placement?.yaw ?? [0.28, -0.65, 0.88, -0.25, 0.52, -0.98][i % 6];
@@ -162,7 +163,7 @@ export class Firewood {
          placement.z + s * half * Math.sin(yaw)]
       : [sign * 0.155 + s * half * Math.cos(yaw), Math.max(0.98, top + 0.18) + s * sign * 0.072,
          -0.42 + s * half * Math.sin(yaw)];
-    const log = piece(kind, end(-1), end(1), i % 97 + 1);
+    const log = piece(species, end(-1), end(1), i % 97 + 1);
     if (!placement) {
       const previous = (p, s) => [p[0] + sign * 0.48 * STEP,
         p[1] + (0.42 + s * sign * 0.29) * STEP, p[2] - speed * STEP];
@@ -203,22 +204,25 @@ export class Firewood {
       for (let i = 0; i < this.logs.length; i++) {
         const log = this.logs[i];
         for (let j = 0; j < i; j++) collide(log, this.logs[j]);
-        if (Math.min(log.a[1], log.b[1]) < 0.17) for (let k = 0; k <= 4; k++) {
+        if (Math.min(log.a[1], log.b[1]) < 0.30) for (let k = 0; k <= 4; k++) {
           const t = k * 0.25;
           const y = log.a[1] + t * (log.b[1] - log.a[1]);
           const x = log.a[0] + t * (log.b[0] - log.a[0]);
           const z = log.a[2] + t * (log.b[2] - log.a[2]);
-          if (y > 0.16) continue;
+          if (y > 0.29) continue;
           const coals = 0.050 * Math.sqrt(Math.max(0, 1 - (x*x + (z+0.038)**2) / 0.061));
           const floor = Math.max(this.heightAt(x, z), coals > 0 ? coals : -Infinity);
           const depth = floor + log.radius * 0.87 - y;
           if (depth > 0) contact(log, t, null, 0, [0, 1, 0], depth);
         }
         const axis = sub(log.b, log.a);
-        const scale = 0.5 * (1 - log.length / Math.hypot(...axis));
-        for (let k = 0; k < 3; k++) {
-          log.a[k] += axis[k] * scale;
-          log.b[k] -= axis[k] * scale;
+        const axisLen = Math.hypot(...axis);
+        if (axisLen > 1e-8) {
+          const scale = 0.5 * (1 - log.length / axisLen);
+          for (let k = 0; k < 3; k++) {
+            log.a[k] += axis[k] * scale;
+            log.b[k] -= axis[k] * scale;
+          }
         }
       }
     }
