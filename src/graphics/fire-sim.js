@@ -80,11 +80,12 @@ void main() {
   float n3 = vnoise(w * 30.0 - vec2(uTime * 2.4, uTime * 6.5));
   float pulse = 0.55 + 0.65 * n1 + 0.35 * (n2 - 0.45) + 0.24 * (n3 - 0.5);
 
-  // A small firelighter blooms into the coal bed as nearby wood catches,
-  // and settles down to low glowing embers when all logs have burned out.
-  vec2 core = (w - vec2(0.0, 0.072 + 0.084 * uPower)) / (vec2(0.055, 0.042) + vec2(0.104, 0.137) * uPower);
+  // A small firelighter blooms into the coal bed while fuel is present,
+  // and fades out to quiet glowing coals when all logs have burned away.
+  vec2 core = (w - vec2(0.0, 0.068 + 0.088 * uPower)) / (vec2(0.055, 0.040) + vec2(0.104, 0.139) * uPower);
   float starter = exp(-dot(core, core) * 2.25) * smoothstep(0.0, 0.045, w.y);
-  float emberScale = 0.24 + 0.76 * smoothstep(0.05, 0.45, uPower);
+  float hasFuel = (uLogCount > 0) ? 1.0 : 0.0;
+  float emberScale = hasFuel * (0.28 + 0.72 * smoothstep(0.05, 0.45, uPower)) + (1.0 - hasFuel) * 0.04;
   float boost = pulse * (1.0 + uStoke * 0.68);
   float emitFuel = starter * boost * emberScale * (0.85 + 0.71 * uPower);
   float emitTemp = starter * boost * emberScale * (0.91 + 0.76 * uPower);
@@ -386,10 +387,8 @@ export class FireFluidSim {
       advect: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: ADVECT_FRAG, label: 'sim-advect' },
     });
 
-    const opts = {
-      hdr: caps ? caps.supportsHalfFloatFBO : true,
-      filter: caps && !caps.supportsFloatLinear ? gl.NEAREST : gl.LINEAR,
-    };
+    // RGBA16F is core linear-filterable in WebGL2 (OES_texture_half_float_linear is WebGL1 only).
+    const opts = { hdr: true, filter: gl.LINEAR };
     this.vel = [
       createRenderTarget(gl, width, height, opts),
       createRenderTarget(gl, width, height, opts),
@@ -436,10 +435,6 @@ export class FireFluidSim {
 
   get texture() {
     return this.state[0].texture;
-  }
-
-  get velocityTexture() {
-    return this.vel[0].texture;
   }
 
   warmUp(firewood, steps = 105) {

@@ -1,7 +1,6 @@
 import { COMMON_GLSL, CAMERA_SHARED_GLSL } from './common.js';
 import { SKY_GLSL, SKY_OCEAN_GLSL } from './sky-ocean.js';
 import { SAND_GLSL } from './sand.js';
-import { FIREWOOD_GLSL } from './firewood.js';
 import { WOOD_GLSL } from './wood.js';
 
 /**
@@ -289,13 +288,11 @@ void main() {
   vec3 v = -rd;
   vec3 fireMainPos = vec3(0.01, 0.41, -0.02);
   vec3 fireUpperPos = vec3(0.0, 0.64, -0.01);
-  vec3 fireGapPos = vec3(-0.02, 0.14, -0.10);
-  vec3 fireBranchPos = vec3(0.28, 0.20, -0.08);
+  vec3 fireGapPos = vec3(0.0, 0.14, -0.05);
 
-  vec3 fireMainCol = vec3(1.0, 0.30, 0.038) * (7.2 * uFireGain);
-  vec3 fireUpperCol = vec3(1.0, 0.34, 0.045) * (2.6 * uFireGain);
-  vec3 fireGapCol = vec3(1.0, 0.24, 0.028) * (3.2 * uFireGain);
-  vec3 fireBranchCol = vec3(1.0, 0.32, 0.045) * (1.2 * uFireGain);
+  vec3 fireMainCol = vec3(1.0, 0.30, 0.038) * (7.6 * uFireGain);
+  vec3 fireUpperCol = vec3(1.0, 0.34, 0.045) * (2.8 * uFireGain);
+  vec3 fireGapCol = vec3(1.0, 0.24, 0.028) * (3.4 * uFireGain);
 
   vec3 skyAmbLeft = vec3(0.095, 0.155, 0.34) * uSkyExposure * uAmbientBoost;
   vec3 skyAmbRight = mix(vec3(0.18, 0.24, 0.40), vec3(0.34, 0.27, 0.34), uSunsetStrength * 0.45) * uSkyExposure * uAmbientBoost;
@@ -377,16 +374,14 @@ void main() {
     }
     fireAccum += albedo * fireMainCol * diffMain * attenMain * shMain;
 
-    // Upper volumetric flame tongue light (prevents harsh teepee roof shadow ring at r ~ 1.2m!)
+    // Upper volumetric flame tongue light: reuse main shadow with soft wrap so bake compiles once!
     vec3 toUpper = fireUpperPos - p;
     float dUpper = length(toUpper);
     vec3 lUpper = toUpper / max(dUpper, 0.001);
     float diffUpper = orenNayarDiffuse(n, lUpper, v, 0.94);
     float attenUpper = 1.0 / (0.28 + dUpper * dUpper * 1.05 + dUpper * dUpper * dUpper * 0.16);
-    float shUpper = (dUpper < 6.8 && dot(macroN, lUpper) > -0.22)
-      ? computeFireShadow(shadowOrigin + lUpper * 0.014, fireUpperPos, 3.2, fract(worldDither + 0.37))
-      : 1.0;
-    fireAccum += albedo * fireUpperCol * diffUpper * attenUpper * mix(shUpper, 1.0, 0.25);
+    float shUpper = mix(shMain, 1.0, 0.48);
+    fireAccum += albedo * fireUpperCol * diffUpper * attenUpper * shUpper;
 
     float wrapMain = saturate((dot(n, lMain) + 0.22) / 1.22);
     fireAccum += albedo * vec3(1.0, 0.22, 0.025) * wrapMain * attenMain * (0.08 + 0.26 * max(shMain, shUpper * 0.7)) * uFireGain;
@@ -403,35 +398,28 @@ void main() {
       vec3 lGap = toGap / max(dGap, 0.001);
       float diffGap = orenNayarDiffuse(n, lGap, v, 0.95);
       float attenGap = 1.0 / (0.14 + dGap * dGap * 2.2);
-      float shGap = (p.z < 0.12 && dGap < 2.2 && dot(macroN, lGap) > -0.18)
-        ? computeFireShadow(shadowOrigin + lGap * 0.012, fireGapPos, 6.2, fract(worldDither + 0.5))
-        : shMain * 0.55;
-      fireAccum += albedo * fireGapCol * diffGap * attenGap * shGap;
+      fireAccum += albedo * fireGapCol * diffGap * attenGap * mix(shMain, 1.0, 0.28);
     }
-
-    vec3 toBr = fireBranchPos - p;
-    float dBr = length(toBr);
-    vec3 lBr = toBr / max(dBr, 0.001);
-    float diffBr = orenNayarDiffuse(n, lBr, v, 0.94);
-    float attenBr = 1.0 / (0.16 + dBr * dBr * 2.6);
-    fireAccum += albedo * fireBranchCol * diffBr * attenBr * (0.42 + 0.58 * shMain);
 
     float distFog = saturate((1.0 - exp(-max(tHit - 3.6, 0.0) * 0.022)) * 0.24);
     ambTerm = mix(ambTerm, skyAmbAvg * 0.72, distFog);
     fireAccum *= (1.0 - distFog);
 
     float contact = 1.0;
+    float fireContact = 1.0;
     if (rSand < 0.85) {
-      float clearance = mapWoodShadow(p);
-      contact = mix(0.10, 1.0, smoothstep(0.0, 0.050, clearance));
-      // Raking light from embers reaches the sand below the logs' shadows.
-      vec3 toCoals = vec3(0.0, 0.048, -0.26) - p;
+      float clearMask = smoothstep(0.0, 0.044, mapWoodShadow(p));
+      // Soft grounded contact shadow around hearth stones and coal rim (avoid dark ink halos).
+      contact = mix(0.46, 1.0, clearMask);
+      fireContact = mix(0.32, 1.0, clearMask);
+      // Symmetric raking glow from the coal bed onto surrounding sand.
+      vec3 toCoals = vec3(0.0, 0.048, -0.038) - p;
       float dist2 = dot(toCoals, toCoals);
-      float spill = max(0.0, dot(n, normalize(toCoals))) / (0.024 + dist2 * 2.5);
-      fireAccum += albedo * vec3(1.0, 0.18, 0.013) * spill * smoothFalloff(0.84, 0.31, rSand);
+      float spill = max(0.0, dot(n, normalize(toCoals))) / (0.040 + dist2 * 2.6);
+      fireAccum += albedo * vec3(1.0, 0.18, 0.013) * spill * smoothFalloff(0.84, 0.24, rSand) * uFireGain;
     }
     ambTerm *= contact;
-    fireAccum *= contact * (0.41 + 0.08 * shMain);
+    fireAccum *= fireContact * (0.41 + 0.08 * shMain);
     outBase = vec4(max(ambTerm, vec3(0.0)), tHit);
     // Negative alpha encodes wetness so live pass animates frothy shoreline surf cleanly!
     outFire = vec4(max(fireAccum, vec3(0.0)), -wetness);
@@ -444,16 +432,16 @@ void main() {
   if (hitMat == MAT_STONE) {
     float stoneNoise = fbm3DFast(p * 42.0);
     float fineSpeck = noise3D(p * 145.0);
-    // Dark weathered coastal basalt/andesite stone tone (grounding hearth without white-pebble pop)
+    // Weathered coastal basalt/andesite stone tone readable even in cold twilight
     vec3 stoneAlbedo = mix(
-      vec3(0.016, 0.017, 0.020),
-      vec3(0.044, 0.043, 0.044),
+      vec3(0.032, 0.034, 0.040),
+      vec3(0.086, 0.082, 0.084),
       stoneNoise * 0.65 + fineSpeck * 0.35
     );
     vec3 toCoreS = normalize(fireMainPos - p);
     float faceFireS = saturate(dot(n, toCoreS));
     float sootSide = smoothFalloff(0.46, 0.22, length(p.xz)) * smoothstep(0.05, 0.65, faceFireS);
-    stoneAlbedo = mix(stoneAlbedo, vec3(0.008, 0.007, 0.008), sootSide * 0.78);
+    stoneAlbedo = mix(stoneAlbedo, vec3(0.014, 0.013, 0.015), sootSide * 0.72);
 
     float skyHemS = saturate(n.y * 0.5 + 0.5);
     vec3 stoneAmb = stoneAlbedo * skyAmbAvg * (0.28 + 0.62 * skyHemS);
@@ -492,13 +480,10 @@ void main() {
 `;
 
 /**
- * PASS 1 (ULTRA-FAST LIVE PER-FRAME SCENE SHADER):
- * Reads the cached static G-Buffer (gBase + gFire -> sand, stones and coals)
- * and computes ONLY live animated elements every frame:
- * - Spatialized flickering campfire illumination dancing across all sand footprints & planks
- * - Live pulsing charcoal bed & glowing ember cracks
- * - Live frothy shoreline surf swash & true 3D raymarched breaking twilight ocean waves (~13% of screen)
- * - Live twilight sky clouds, stars & subtle convective heat haze
+ * PASS 1 (LIVE SKY, 3D OCEAN & WET SHORELINE SWASH):
+ * Computes animated twilight sky, heat shimmer, 3D raymarched breaking ocean
+ * waves and mirror-wet shoreline film. Dry hearth pixels skip this pass and
+ * are resolved alongside dynamic firewood in PASS 1.5 (FIREWOOD_FRAGMENT_SHADER).
  */
 export const SCENE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
@@ -520,14 +505,20 @@ ${SKY_OCEAN_GLSL}
 ${CAMERA_SHARED_GLSL}
 
 uniform float uStoke;
-uniform float uAmbientBoost;
 uniform float uFireGain;
-uniform float uWindGust;
 uniform float uPower;
 
-${FIREWOOD_GLSL}
-
 void main() {
+  vec4 gBase = textureLod(uGBaseTex, vUv, 0.0);
+  vec4 gFire = textureLod(uGFireTex, vUv, 0.0);
+  float sceneDepth = gBase.a;
+
+  // Dry sand, hearth stones & charcoal are composited directly in Pass 1.5.
+  if (sceneDepth < 50.0 && gFire.a >= -0.008) {
+    fragColor = vec4(0.0, 0.0, 0.0, sceneDepth);
+    return;
+  }
+
   vec2 fragCoord = vUv * uResolution;
   vec2 ndc = (fragCoord * 2.0 - uResolution) / uResolution.y;
 
@@ -535,10 +526,6 @@ void main() {
   float focal;
   getCameraBasis(uCameraOffset, ro, camRight, camUp, camFwd, focal);
   vec3 rd = normalize(camRight * ndc.x + camUp * ndc.y + camFwd * focal);
-
-  vec4 gBase = textureLod(uGBaseTex, vUv, 0.0);
-  vec4 gFire = textureLod(uGFireTex, vUv, 0.0);
-  float sceneDepth = gBase.a;
 
   float flk = uPower * uFireFlicker * (1.0 + uStoke * 0.35);
   vec3 fireMainPos = vec3(
@@ -557,86 +544,72 @@ void main() {
   float oceanBlend = 1.0;
 
   if (sceneDepth < 50.0) {
-    // --- SOLID SAND / STONE / CHARCOAL PIXEL (0 raymarch steps, 0 shadow steps!) ---
-    // Spatial wave modulation makes the flickering firelight visibly dance across sand ridges!
+    // Live scalloped shoreline swash + mirror-wet draining water film reflecting sky & campfire!
     float spatialWave = 1.0
       + 0.045 * sin(uTime * 7.4 + ndc.x * 5.2 - ndc.y * 3.8)
       + 0.030 * cos(uTime * 11.8 - ndc.x * 8.1 + ndc.y * 4.5);
     color = gBase.rgb + gFire.rgb * (flk * spatialWave);
-
     float meta = gFire.a;
-    if (meta > 0.002) {
-      // Live wind-fanned glowing charcoal bed & alligator-char ember fissures!
-      float windWave = 0.82 + 0.36 * saturate(uWindGust) * (0.5 + 0.5 * sin(uTime * 3.1 - ndc.x * 11.0 + ndc.y * 5.0));
-      float pulse = 0.74 + 0.26 * sin(uTime * 2.4 + ndc.x * 32.0 + ndc.y * 24.0);
-      float heat = saturate(uPower * meta * (1.0 + uStoke * 0.55) * pulse * windWave);
-      float tempK = mix(900.0, 2320.0, heat);
-      color += blackbodyColor(tempK) * pow(heat, 1.40) * (6.4 + uStoke * 3.8);
-    } else if (meta < -0.008) {
-      // Live scalloped shoreline swash + mirror-wet draining water film reflecting sky & campfire!
-      vec3 p = ro + rd * sceneDepth;
-      float swashPhase = uTime * 0.78 + sin(p.x * 0.26) * 1.3;
-      float swashRunup = sin(swashPhase);
-      // Asymmetric memory envelope: slow draining film stays mirror-wet long after wave retreats!
-      float drainFilm = saturate(0.55 + 0.45 * sin(swashPhase - 0.85));
-      float shoreCurve = 5.36
-        + sin(p.x * 0.30 + 0.5) * 0.34
-        + sin(p.x * 0.78 - 1.1) * 0.16
-        + (noise2D(vec2(p.x * 0.45, 1.3)) - 0.5) * 0.44
-        + swashRunup * 0.24;
 
-      // Mirror-wet swash film clearcoat (IOR 1.33 Fresnel) reflecting twilight sky + flickering firelight!
-      float filmBand = smoothstep(shoreCurve - 1.35 - drainFilm * 0.45, shoreCurve - 0.05, p.z);
-      float filmWetness = saturate(-meta * filmBand * (0.55 + 0.45 * drainFilm));
-      if (filmWetness > 0.01) {
-        vec2 rippleSlope = vec2(
-          noise2D(p.xz * 7.5 + vec2(0.0, uTime * 0.35)) - 0.5,
-          noise2D(p.xz * 11.0 + vec2(4.2, -uTime * 0.28)) - 0.5
-        ) * 0.042;
-        vec3 wetN = normalize(vec3(rippleSlope.x, 1.0, rippleSlope.y));
-        vec3 reflDir = reflect(rd, wetN);
-        reflDir.y = max(reflDir.y, 0.01);
-        float wetFres = (0.025 + 0.975 * pow(1.0 - max(dot(wetN, -rd), 0.0), 4.6)) * filmWetness;
-        vec3 wetSkyRefl = evaluateSkyBase(normalize(reflDir), uTime, false);
-        color = mix(color, wetSkyRefl * 0.72, wetFres * 0.56);
+    vec3 p = ro + rd * sceneDepth;
+    float swashPhase = uTime * 0.78 + sin(p.x * 0.26) * 1.3;
+    float swashRunup = sin(swashPhase);
+    float drainFilm = saturate(0.55 + 0.45 * sin(swashPhase - 0.85));
+    float shoreCurve = 5.36
+      + sin(p.x * 0.30 + 0.5) * 0.34
+      + sin(p.x * 0.78 - 1.1) * 0.16
+      + (noise2D(vec2(p.x * 0.45, 1.3)) - 0.5) * 0.44
+      + swashRunup * 0.24;
 
-        // Anisotropic vertically-stretched live campfire reflection shimmering across wet beach sand
-        vec3 toFireW = fireMainPos - p;
-        float dFireW = length(toFireW);
-        vec3 lFireW = toFireW / max(dFireW, 0.001);
-        vec3 hFireW = normalize(lFireW - rd);
-        vec3 wetAnisoN = normalize(vec3(wetN.x * 2.6, wetN.y, wetN.z * 0.42));
-        float wetFireSpec = pow(max(dot(wetAnisoN, hFireW), 0.0), 42.0) * 0.65
-          + pow(max(dot(wetAnisoN, hFireW), 0.0), 14.0) * 0.42;
-        float wetFireAtten = 1.0 / (1.0 + dFireW * dFireW * 0.042);
-        color += fireMainCol * wetFireSpec * wetFireAtten * filmWetness * 0.56;
-      }
+    float filmBand = smoothstep(shoreCurve - 1.35 - drainFilm * 0.45, shoreCurve - 0.05, p.z);
+    float filmWetness = saturate(-meta * filmBand * (0.55 + 0.45 * drainFilm));
+    if (filmWetness > 0.01) {
+      vec2 rippleSlope = vec2(
+        noise2D(p.xz * 7.5 + vec2(0.0, uTime * 0.35)) - 0.5,
+        noise2D(p.xz * 11.0 + vec2(4.2, -uTime * 0.28)) - 0.5
+      ) * 0.042;
+      vec3 wetN = normalize(vec3(rippleSlope.x, 1.0, rippleSlope.y));
+      vec3 reflDir = reflect(rd, wetN);
+      reflDir.y = max(reflDir.y, 0.01);
+      float wetFres = (0.025 + 0.975 * pow(1.0 - max(dot(wetN, -rd), 0.0), 4.6)) * filmWetness;
+      vec3 wetSkyRefl = evaluateSkyBase(normalize(reflDir), uTime, false);
+      color = mix(color, wetSkyRefl * 0.72, wetFres * 0.56);
 
-      float webFoam = foamWebNoise(vec2(p.x * 2.4, p.z * 2.8 + uTime * 0.25));
-      float swashLace = fbm2D(vec2(p.x * 1.35, p.z * 1.9 + uTime * 0.24));
-      float foamEdge = shoreCurve + (swashLace - 0.5) * 0.78;
-      float lipFoam = exp(-pow((p.z - foamEdge) / 0.46, 2.0))
-        * smoothstep(0.24, 0.78, swashLace * 0.60 + webFoam * 0.55);
-      vec3 foamTint = mix(vec3(0.24, 0.34, 0.54), vec3(0.60, 0.66, 0.78), smoothstep(-2.4, 3.0, p.x)) * uSkyExposure;
-      color = mix(color, foamTint, saturate(lipFoam * 0.90));
+      vec3 toFireW = fireMainPos - p;
+      float dFireW = length(toFireW);
+      vec3 lFireW = toFireW / max(dFireW, 0.001);
+      vec3 hFireW = normalize(lFireW - rd);
+      vec3 wetAnisoN = normalize(vec3(wetN.x * 2.6, wetN.y, wetN.z * 0.42));
+      float wetFireSpec = pow(max(dot(wetAnisoN, hFireW), 0.0), 42.0) * 0.65
+        + pow(max(dot(wetAnisoN, hFireW), 0.0), 14.0) * 0.42;
+      float wetFireAtten = 1.0 / (1.0 + dFireW * dFireW * 0.042);
+      color += fireMainCol * wetFireSpec * wetFireAtten * filmWetness * 0.56;
+    }
 
-      // Smoothly feather wet shoreline contact into live 3D raymarched ocean waves (single shared call site!)
-      if (p.z > shoreCurve - 0.22 && rd.y < -0.0002) {
-        needOcean = true;
-        oceanShoreMin = 5.45;
-        oceanMaxT = sceneDepth + 0.35;
-        oceanBlend = smoothstep(shoreCurve - 0.18, shoreCurve + 0.50, p.z);
-      }
+    float webFoam = foamWebNoise(vec2(p.x * 2.4, p.z * 2.8 + uTime * 0.25));
+    float swashLace = fbm2D(vec2(p.x * 1.35, p.z * 1.9 + uTime * 0.24));
+    float foamEdge = shoreCurve + (swashLace - 0.5) * 0.78;
+    float lipFoam = exp(-pow((p.z - foamEdge) / 0.46, 2.0))
+      * smoothstep(0.24, 0.78, swashLace * 0.60 + webFoam * 0.55);
+    vec3 foamTint = mix(vec3(0.24, 0.34, 0.54), vec3(0.60, 0.66, 0.78), smoothstep(-2.4, 3.0, p.x)) * uSkyExposure;
+    color = mix(color, foamTint, saturate(lipFoam * 0.90));
+
+    if (p.z > shoreCurve - 0.22 && rd.y < -0.0002) {
+      needOcean = true;
+      oceanShoreMin = 5.45;
+      oceanMaxT = sceneDepth + 0.35;
+      oceanBlend = smoothstep(shoreCurve - 0.18, shoreCurve + 0.50, p.z);
     }
   } else {
     // --- LIVE SKY & 3D RAYMARCHED OCEAN PIXEL ---
-    // Subtle smooth horizontal convective heat shimmer strictly above the flame
     vec3 bgRd = rd;
-    float plumeDist = length(vec2(ndc.x - 0.01, (ndc.y - 0.16) * 0.62));
-    float hazeZone = exp(-plumeDist * plumeDist * 26.0) * smoothstep(-0.04, 0.10, ndc.y);
+    float focalRatio = focal / 2.38;
+    vec2 plumeNdc = ndc / max(focalRatio, 0.4);
+    float plumeDist = length(vec2(plumeNdc.x - 0.01, (plumeNdc.y - 0.16) * 0.62));
+    float hazeZone = exp(-plumeDist * plumeDist * 26.0) * smoothstep(-0.04, 0.10, plumeNdc.y);
     if (uPower * hazeZone > 0.005) {
-      float hz1 = noise2D(vec2(ndc.x * 11.0, ndc.y * 8.5 - uTime * 3.8)) - 0.5;
-      float hz2 = noise2D(vec2(ndc.x * 21.0 + 7.1, ndc.y * 15.0 - uTime * 5.6)) - 0.5;
+      float hz1 = noise2D(vec2(plumeNdc.x * 11.0, plumeNdc.y * 8.5 - uTime * 3.8)) - 0.5;
+      float hz2 = noise2D(vec2(plumeNdc.x * 21.0 + 7.1, plumeNdc.y * 15.0 - uTime * 5.6)) - 0.5;
       bgRd = normalize(rd + vec3((hz1 * 0.0038 + hz2 * 0.0016), hz1 * 0.00055, 0.0) * uPower * hazeZone * (1.0 + uStoke * 0.35));
     }
 
@@ -665,7 +638,6 @@ void main() {
     }
   }
 
-  if (uLogCount > 0) renderFirewood(ro, rd, fireMainPos, flk, sceneDepth, color);
   fragColor = vec4(max(color, vec3(0.0)), sceneDepth);
 }
 `;

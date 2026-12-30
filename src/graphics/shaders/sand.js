@@ -174,12 +174,12 @@ void beachGravel(vec2 xz, float dist, inout vec3 albedo, inout vec3 normal, inou
   vec2 slope = transpose(spin * rot2(0.55)) * q;
   vec3 chip = normalize(vec3(slope.x, 0.68, slope.y));
   normal = normalize(mix(normal, chip, cover * 0.88));
-  vec3 rock = mix(vec3(0.022, 0.020, 0.018), vec3(0.17, 0.134, 0.098), seed.y);
-  if (seed.y > 0.87) rock = vec3(0.50, 0.43, 0.34);
-  float rim = smoothFalloff(1.43, 0.85, r);
-  float shade = (1.0 - cover) * fade * max(0.65 * shadow, 0.48 * rim);
+  vec3 rock = mix(vec3(0.036, 0.034, 0.034), vec3(0.18, 0.145, 0.112), seed.y);
+  if (seed.y > 0.87) rock = vec3(0.46, 0.41, 0.34);
+  float rim = smoothFalloff(1.36, 0.86, r);
+  float shade = (1.0 - cover) * fade * max(0.38 * shadow, 0.28 * rim);
   albedo = mix(albedo * (1.0 - shade), rock, cover);
-  ao *= 1.0 - shade;
+  ao *= 1.0 - shade * 0.72;
 }
 
 // Authentic quartz sand albedo with tiny shell flecks, pebbles, dark wrack line, and wet shore

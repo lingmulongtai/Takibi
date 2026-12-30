@@ -83,36 +83,6 @@ float noise3D(vec3 x) {
   return mix(rg.x, rg.y, f.z);
 }
 
-// 3-component smooth 3D vector noise for true divergence-free curl computation
-vec3 noise3DVec(vec3 x) {
-  return vec3(
-    noise3D(x),
-    noise3D(x + vec3(31.7, 17.3, 43.1)),
-    noise3D(x + vec3(67.2, 53.9, 11.4))
-  );
-}
-
-// Analytical finite-difference 3D curl (nabla x psi) normalized to ~[-1, 1] for authentic fluid eddies!
-vec3 curlNoise3D(vec3 p) {
-  const float e = 0.08;
-  vec3 dx = vec3(e, 0.0, 0.0);
-  vec3 dy = vec3(0.0, e, 0.0);
-  vec3 dz = vec3(0.0, 0.0, e);
-
-  vec3 px1 = noise3DVec(p + dx);
-  vec3 px0 = noise3DVec(p - dx);
-  vec3 py1 = noise3DVec(p + dy);
-  vec3 py0 = noise3DVec(p - dy);
-  vec3 pz1 = noise3DVec(p + dz);
-  vec3 pz0 = noise3DVec(p - dz);
-
-  float x = (py1.z - py0.z) - (pz1.y - pz0.y);
-  float y = (pz1.x - pz0.x) - (px1.z - px0.z);
-  float z = (px1.y - px0.y) - (py1.x - py0.x);
-
-  return (vec3(x, y, z) / (2.0 * e)) * 0.28;
-}
-
 float noise2D(vec2 x) {
   vec2 i = floor(x);
   vec2 f = fract(x);
@@ -175,16 +145,6 @@ float fbm3DFast(vec3 p) {
   p = p * 2.11 + vec3(23.7, 7.3, 17.9);
   v += 0.17 * noise3D(p);
   return v;
-}
-
-float smin(float a, float b, float k) {
-  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-  return mix(b, a, h) - k * h * (1.0 - h);
-}
-
-float sdRoundBox(vec3 p, vec3 b, float r) {
-  vec3 q = abs(p) - b;
-  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
 }
 
 // Physically-motivated Planckian blackbody emission for fire & embers (700K .. 3800K)

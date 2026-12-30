@@ -21,7 +21,7 @@ import {
 } from './shaders/post.js';
 import { SparkSystem } from './sparks.js';
 import { Firewood } from './firewood.js';
-import { bindFirewood } from './shaders/firewood.js';
+import { bindFirewood, FIREWOOD_FRAGMENT_SHADER } from './shaders/firewood.js';
 import { FireFluidSim } from './fire-sim.js';
 
 function normalize3(v) {
@@ -39,11 +39,12 @@ function cross3(a, b) {
 
 /**
  * Multi-pass HDR WebGL2 render pipeline:
- * 1. Opaque HDR scene (RGBA16F, RGB radiance + A depth)
+ * 0. On-demand static G-Buffer MRT bake (beach sand, hearth stones, coal bed)
+ * 1. Live sky, 3D ocean waves & wet shoreline swash (reuses dof target as temp bg)
+ * 1.5. Dynamic 32-log raymarching, cast firelight shadows & hearth composite
  * 2. Depth-occluded 3D instanced spark & ember streaks (RGBA16F)
- * 3. Focus pass with foreground fire, smoke and sparks
- * 4. Soft-knee bright-pass with Karis weighting
- * 5. 5-level Jimenez downsample & tent upsample bloom + warm photographic halation
+ * 2.5. Bilateral DoF + 3D Navier-Stokes volumetric fire, smoke & sparks
+ * 3-5. Soft-knee bright-pass + Jimenez downsample & tent upsample bloom + halation
  * 6. Final AgX tonemap, lens dispersion, vignette, and fine sensor grain composite
  */
 export class TakibiPipeline {
@@ -68,6 +69,7 @@ export class TakibiPipeline {
     this.programs = createPrograms(gl, {
       bake: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: BAKE_STATIC_FRAGMENT_SHADER, label: 'bake' },
       scene: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: SCENE_FRAGMENT_SHADER, label: 'scene' },
+      firewood: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: FIREWOOD_FRAGMENT_SHADER, label: 'firewood' },
       dof: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: DOF_FRAGMENT_SHADER, label: 'dof' },
       bright: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: BRIGHT_PASS_FRAGMENT_SHADER, label: 'bright' },
       downsample: { vertex: FULLSCREEN_VERTEX_SHADER, fragment: BLOOM_DOWNSAMPLE_FRAGMENT_SHADER, label: 'bloom-down' },
@@ -133,7 +135,7 @@ export class TakibiPipeline {
     this.sparks.clear();
     if (firewood.lit) {
       firewood.pack();
-      this.fireSim.warmUp(firewood);
+      this.fireSim.warmUp(firewood, 48);
     }
   }
 
@@ -317,11 +319,11 @@ export class TakibiPipeline {
     this.firewood.pack();
     const power = this.firewood.power;
     if (this.firewood.lit) this.fireSim.step(dt, stoke, windGust, this.firewood);
-    this.sparks.update(dt, time, stoke, windGust, power);
+    this.sparks.update(dt, time, stoke, windGust, power, this.firewood.logs);
 
-    // --- PASS 1: Opaque Scene (Cached G-Buffer + Live 3D Ocean) ---
+    // --- PASS 1: Live Sky, 3D Ocean & Wet Shoreline (reuses dof target as temporary bg buffer) ---
     const sceneProg = this.programs.scene;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.scene.framebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.dof.framebuffer);
     gl.viewport(0, 0, rw, rh);
     gl.useProgram(sceneProg.program);
 
@@ -337,7 +339,6 @@ export class TakibiPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.targets.gBuffer.textures[1]);
     gl.uniform1i(sceneProg.uniform('uGFireTex'), 3);
 
-    bindFirewood(gl, sceneProg, this.firewood);
     gl.uniform1f(sceneProg.uniform('uPower'), power);
     gl.uniform2f(sceneProg.uniform('uResolution'), rw, rh);
     gl.uniform1f(sceneProg.uniform('uTime'), time);
@@ -345,12 +346,48 @@ export class TakibiPipeline {
     gl.uniform2f(sceneProg.uniform('uCameraOffset'), cameraOffset.x, cameraOffset.y);
     gl.uniform1f(sceneProg.uniform('uFireFlicker'), fireFlicker);
     gl.uniform1f(sceneProg.uniform('uStoke'), stoke);
-    gl.uniform1f(sceneProg.uniform('uWindGust'), windGust);
     gl.uniform1f(sceneProg.uniform('uSkyExposure'), this.mood.skyExposure);
     gl.uniform1f(sceneProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
-    gl.uniform1f(sceneProg.uniform('uAmbientBoost'), this.mood.ambientBoost);
     gl.uniform1f(sceneProg.uniform('uFireGain'), this.mood.fireGain);
     gl.uniform1f(sceneProg.uniform('uStarVisibility'), this.mood.starVisibility);
+
+    this._drawFullscreen();
+
+    // --- PASS 1.5: Dynamic Firewood + Cast Firelight Shadows & Hearth Composite ---
+    const fwProg = this.programs.firewood;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.scene.framebuffer);
+    gl.viewport(0, 0, rw, rh);
+    gl.useProgram(fwProg.program);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures.noise);
+    gl.uniform1i(fwProg.uniform('uNoiseTex'), 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.dof.texture);
+    gl.uniform1i(fwProg.uniform('uBgTex'), 1);
+
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.gBuffer.textures[0]);
+    gl.uniform1i(fwProg.uniform('uGBaseTex'), 2);
+
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.gBuffer.textures[1]);
+    gl.uniform1i(fwProg.uniform('uGFireTex'), 3);
+
+    bindFirewood(gl, fwProg, this.firewood);
+    gl.uniform1f(fwProg.uniform('uPower'), power);
+    gl.uniform2f(fwProg.uniform('uResolution'), rw, rh);
+    gl.uniform1f(fwProg.uniform('uTime'), time);
+    gl.uniform1f(fwProg.uniform('uFocal'), this.focal);
+    gl.uniform2f(fwProg.uniform('uCameraOffset'), cameraOffset.x, cameraOffset.y);
+    gl.uniform1f(fwProg.uniform('uFireFlicker'), fireFlicker);
+    gl.uniform1f(fwProg.uniform('uStoke'), stoke);
+    gl.uniform1f(fwProg.uniform('uWindGust'), windGust);
+    gl.uniform1f(fwProg.uniform('uSkyExposure'), this.mood.skyExposure);
+    gl.uniform1f(fwProg.uniform('uSunsetStrength'), this.mood.sunsetStrength);
+    gl.uniform1f(fwProg.uniform('uAmbientBoost'), this.mood.ambientBoost);
+    gl.uniform1f(fwProg.uniform('uFireGain'), this.mood.fireGain);
 
     this._drawFullscreen();
 
@@ -360,7 +397,7 @@ export class TakibiPipeline {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     const cam = this._computeCamera(cameraOffset);
-    this.sparks.render(cam, this.targets.scene.texture, rw, rh, this.mood.fireGain);
+    this.sparks.render(cam, this.targets.scene.texture, rw, rh, this.mood.fireGain * Math.max(0.35, Math.sqrt(power)));
 
     // --- PASS 2.5: Focus opaque scene, then integrate fire, smoke and sparks ---
     const dofProg = this.programs.dof;

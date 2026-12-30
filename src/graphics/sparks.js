@@ -218,29 +218,39 @@ export class SparkSystem {
     }
   }
 
-  _spawnOne(boosted = false, preAgeFrac = 0) {
+  _spawnOne(boosted = false, preAgeFrac = 0, logs = null) {
     for (let i = 0; i < this.activeLimit; i++) {
       if (!this.sparks[i].active) {
-        this._spawnInto(this.sparks[i], boosted, preAgeFrac, false);
+        this._spawnInto(this.sparks[i], boosted, preAgeFrac, false, logs);
         return;
       }
     }
   }
 
-  _spawnInto(s, boosted, preAgeFrac, forceHeavy) {
-    const angle = Math.random() * Math.PI * 2;
-    const rad = Math.pow(Math.random(), 0.7) * 0.15;
+  _spawnInto(s, boosted, preAgeFrac, forceHeavy, logs = null) {
+    let pickedLog = null;
+    if (logs && logs.length > 0 && Math.random() < 0.72) {
+      const start = Math.floor(Math.random() * logs.length);
+      for (let i = 0; i < logs.length; i++) {
+        const candidate = logs[(start + i) % logs.length];
+        if (candidate.landed && candidate.heat > 0.25) {
+          pickedLog = candidate;
+          break;
+        }
+      }
+    }
 
-    const fromRightRoot = Math.random() < 0.08;
-    if (fromRightRoot) {
-      const t = Math.random();
-      s.x = 0.13 + t * 0.13;
-      s.y = 0.28 - t * 0.08;
-      s.z = -0.055 - t * 0.025;
+    if (pickedLog) {
+      const t = 0.15 + Math.random() * 0.70;
+      s.x = pickedLog.a[0] + (pickedLog.b[0] - pickedLog.a[0]) * t + (Math.random() - 0.5) * 0.04;
+      s.y = pickedLog.a[1] + (pickedLog.b[1] - pickedLog.a[1]) * t + pickedLog.radius * 0.6;
+      s.z = pickedLog.a[2] + (pickedLog.b[2] - pickedLog.a[2]) * t + (Math.random() - 0.5) * 0.04;
     } else {
+      const angle = Math.random() * Math.PI * 2;
+      const rad = Math.pow(Math.random(), 0.7) * 0.15;
       s.x = Math.cos(angle) * rad;
-      s.y = 0.13 + Math.random() * 0.34;
-      s.z = Math.sin(angle) * rad * 0.85 - 0.02;
+      s.y = 0.06 + Math.random() * 0.18;
+      s.z = Math.sin(angle) * rad * 0.85 - 0.03;
     }
 
     s.heavy = forceHeavy || Math.random() < 0.16;
@@ -282,13 +292,14 @@ export class SparkSystem {
     this.spawnAccumulator = 0;
   }
 
-  update(dt, time, stoke = 0, windGust = 0.35, power = 1) {
+  update(dt, time, stoke = 0, windGust = 0.35, power = 1, logs = null) {
     const clampedDt = Math.min(dt, 0.05);
-    const spawnRate = power * power * (28.0 + stoke * 62.0);
+    const hasFuel = !logs || logs.length > 0;
+    const spawnRate = power * power * (hasFuel ? (28.0 + stoke * 62.0) : 2.5);
     this.spawnAccumulator += clampedDt * spawnRate;
 
     while (this.spawnAccumulator >= 1.0) {
-      this._spawnOne(stoke > 0.25, 0);
+      this._spawnOne(stoke > 0.25, 0, logs);
       this.spawnAccumulator -= 1.0;
     }
 

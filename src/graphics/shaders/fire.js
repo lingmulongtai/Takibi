@@ -21,8 +21,8 @@ const vec2 FIRE_SIM_MIN = vec2(-0.62, -0.04);
 const vec2 FIRE_SIM_MAX = vec2(0.72, 1.08);
 const vec2 FIRE_SIM_INV = 1.0 / (FIRE_SIM_MAX - FIRE_SIM_MIN);
 
-const vec3 FIRE_BOX_MIN = vec3(-0.50, -0.02, -0.25);
-const vec3 FIRE_BOX_MAX = vec3(0.54, 1.28, 0.25);
+const vec3 FIRE_BOX_MIN = vec3(-0.54, -0.02, -0.34);
+const vec3 FIRE_BOX_MAX = vec3(0.58, 1.28, 0.34);
 
 vec2 intersectBox(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
   vec3 safeRd = mix(rd, vec3(1e-6), lessThan(abs(rd), vec3(1e-6)));
@@ -49,10 +49,10 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   );
   vec2 dXZ = p.xz - spineXZ;
   // Full lively campfire cone in mid-height, expanding softly into billowing smoke above
-  float flameRadius = mix(0.252, 0.142, smoothstep(0.10, 0.90, hNorm));
+  float flameRadius = mix(0.285, 0.148, smoothstep(0.10, 0.90, hNorm));
   float smokeExpand = smoothstep(0.66, 1.26, p.y) * 0.22;
   float cylRadius = flameRadius + smokeExpand;
-  vec2 ellipXZ = vec2(dXZ.x, dXZ.y * 1.32);
+  vec2 ellipXZ = vec2(dXZ.x, dXZ.y * 1.18);
   float rNorm = length(ellipXZ) / max(cylRadius, 0.01);
 
   if (rNorm > 1.42) return vec4(0.0);
@@ -77,10 +77,10 @@ vec4 sampleFireField(vec3 p, float time, float stoke, out float outCoreDepth) {
   // A thin reaction zone wraps a less luminous fuel-rich interior. The
   // transverse slice shapes depth without igniting cold pockets in the front.
   float height = smoothstep(0.34, 0.96, p.y);
-  float foldedRadius = length(vec2(x - spineXZ.x, dXZ.y * 1.38)) / flameRadius;
+  float foldedRadius = length(vec2(x - spineXZ.x, dXZ.y * 1.22)) / flameRadius;
   float envelope = smoothFalloff(1.29, 0.48, foldedRadius + eddy * 0.3);
   float flank = envelope;
-  float depthMask = smoothstep(-0.120, -0.020, p.z);
+  float depthMask = smoothstep(-0.24, -0.04, p.z);
   float mixture = simA.g * (0.74 + 0.26 * saturate(simB.g)) + simA.a * 0.10;
   // Fold and stretch the fuel jets as they rise. A shared vertical noise
   // field keeps the smaller strands moving with their parent tongue.

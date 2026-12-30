@@ -69,28 +69,40 @@ vec3 timber(vec3 q, float seed, float bark, out float split, out float fine) {
 export const WOOD_GLSL = /* glsl */ `
 ${TIMBER_GLSL}
 
-// Asymmetric faceted coastal stones deeply nestled in the perimeter sand
-float sdHearthStone(vec3 p, vec3 center, vec3 radii, float yaw, float seed) {
+// Asymmetric faceted coastal stones deeply nestled in the perimeter sand.
+// Evaluates base rock SDF across the 4 separated cobbles first, then adds
+// multi-scale fracture noise once on the nearest stone to keep shader compile fast.
+float sdHearthStoneBase(vec3 p, vec3 center, vec3 radii, float yaw, float seed, out vec3 outQ) {
   vec3 q = p - center;
   q.xz = rot2(yaw) * q.xz;
   // Subtle tilt so stones sit organically half-buried in sand
   q.xy = rot2((seed - 3.0) * 0.08) * q.xy;
-  // Slightly angular rocky bevel (L2.6 norm instead of smooth sphere) + 2-scale rock fracture bump
+  outQ = q;
+  // Slightly angular rocky bevel (L2.6 norm instead of smooth sphere)
   vec3 u = abs(q / radii);
   float rockNorm = pow(pow(u.x, 2.6) + pow(u.y, 2.4) + pow(u.z, 2.6), 1.0 / 2.6);
-  float d = (rockNorm - 1.0) * min(radii.x, min(radii.y, radii.z));
-  float macroRock = (fbm3DFast(q * 24.0 + vec3(seed * 9.3)) - 0.5) * 0.018;
-  float microRock = (noise3D(q * 72.0 + vec3(seed * 17.1)) - 0.5) * 0.004;
-  return d + macroRock + microRock;
+  return (rockNorm - 1.0) * min(radii.x, min(radii.y, radii.z));
 }
 
 float mapHearthStones(vec3 p) {
-  float d = 1e5;
-  d = min(d, sdHearthStone(p, vec3(-0.34, -0.032, -0.26), vec3(0.064, 0.026, 0.048), 0.58, 1.2));
-  d = min(d, sdHearthStone(p, vec3(0.28, -0.033, -0.24), vec3(0.058, 0.024, 0.042), -0.74, 2.7));
-  d = min(d, sdHearthStone(p, vec3(-0.43, -0.034, 0.08), vec3(0.048, 0.022, 0.038), 1.35, 4.1));
-  d = min(d, sdHearthStone(p, vec3(0.42, -0.035, 0.14), vec3(0.056, 0.023, 0.045), -0.32, 5.8));
-  return d;
+  vec3 q0, q1, q2, q3;
+  float d = sdHearthStoneBase(p, vec3(-0.34, -0.032, -0.26), vec3(0.064, 0.026, 0.048), 0.58, 1.2, q0);
+  vec3 bestQ = q0;
+  float bestSeed = 1.2;
+
+  float d1 = sdHearthStoneBase(p, vec3(0.28, -0.033, -0.24), vec3(0.058, 0.024, 0.042), -0.74, 2.7, q1);
+  if (d1 < d) { d = d1; bestQ = q1; bestSeed = 2.7; }
+
+  float d2 = sdHearthStoneBase(p, vec3(-0.43, -0.034, 0.08), vec3(0.048, 0.022, 0.038), 1.35, 4.1, q2);
+  if (d2 < d) { d = d2; bestQ = q2; bestSeed = 4.1; }
+
+  float d3 = sdHearthStoneBase(p, vec3(0.42, -0.035, 0.14), vec3(0.056, 0.023, 0.045), -0.32, 5.8, q3);
+  if (d3 < d) { d = d3; bestQ = q3; bestSeed = 5.8; }
+
+  if (d > 0.045) return d - 0.012;
+  float macroRock = (fbm3DFast(bestQ * 24.0 + vec3(bestSeed * 9.3)) - 0.5) * 0.018;
+  float microRock = (noise3D(bestQ * 72.0 + vec3(bestSeed * 17.1)) - 0.5) * 0.004;
+  return d + macroRock + microRock;
 }
 
 const vec3 WOOD_BOUND_CENTER = vec3(0.0, 0.35, -0.02);
