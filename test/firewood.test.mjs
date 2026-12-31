@@ -265,3 +265,66 @@ test('inclined placement leans against existing logs, arbitrary terrain height s
   assert.ok(settlePoints.length > 0, 'expected collapse settle re-impacts with coordinates');
   assert.ok(settlePoints.every(({ str, pt }) => Number.isFinite(str) && pt.length === 3 && pt.every(Number.isFinite)));
 });
+
+test('foreground stock logs can be picked by 3D ray, carried, rotated, leaned by end-hold, replenished and lit', () => {
+  const sim = new Firewood(() => -0.02, false, { stock: true, aspect: 1.6 });
+  assert.equal(sim.logs.length, 4);
+  assert.equal(sim.hasHearthFuel(), false);
+  assert.equal(sim.ignite(), false);
+
+  // Pick the first stock log using a downward ray from camera towards its center
+  const targetLog = sim.logs[1]; // pine
+  const mid = [
+    (targetLog.a[0] + targetLog.b[0]) * 0.5,
+    (targetLog.a[1] + targetLog.b[1]) * 0.5,
+    (targetLog.a[2] + targetLog.b[2]) * 0.5,
+  ];
+  const ro = [0, 0.72, -2.06];
+  const dirLen = Math.hypot(mid[0] - ro[0], mid[1] - ro[1], mid[2] - ro[2]);
+  const rd = [(mid[0] - ro[0]) / dirLen, (mid[1] - ro[1]) / dirLen, (mid[2] - ro[2]) / dirLen];
+  const hit = sim.pick(ro, rd);
+  assert.ok(hit && hit.log === targetLog);
+  assert.ok(sim.startGrab(hit, ro, rd));
+
+  // Carry it into the hearth center and rotate it 90 degrees
+  const toCenter = [0 - ro[0], 0.14 - ro[1], 0 - ro[2]];
+  const cLen = Math.hypot(...toCenter);
+  const rdCenter = toCenter.map(v => v / cLen);
+  sim.moveGrab(ro, rdCenter);
+  sim.rotateGrab(Math.PI / 2);
+  run(sim, 30);
+  sim.releaseGrab();
+  run(sim, 90);
+
+  // Carried log is now in the hearth and stock slot replenished back to 4 stock logs
+  assert.ok(sim.hasHearthFuel());
+  assert.equal(sim.logs.filter(l => l.stock).length, 4);
+  assert.equal(sim.logs.length, 5);
+
+  // Pick an oak stock log near its end (segT < 0.25) to verify end-hold hanging behavior
+  const oakStock = sim.logs.find(l => l.stock && l.kind === 'oak');
+  const endPt = [
+    oakStock.a[0] * 0.9 + oakStock.b[0] * 0.1,
+    oakStock.a[1] * 0.9 + oakStock.b[1] * 0.1,
+    oakStock.a[2] * 0.9 + oakStock.b[2] * 0.1,
+  ];
+  const eLen = Math.hypot(endPt[0] - ro[0], endPt[1] - ro[1], endPt[2] - ro[2]);
+  const rdEnd = [(endPt[0] - ro[0]) / eLen, (endPt[1] - ro[1]) / eLen, (endPt[2] - ro[2]) / eLen];
+  const endHit = sim.pick(ro, rdEnd);
+  assert.ok(endHit && endHit.log === oakStock);
+  assert.ok(sim.startGrab(endHit, ro, rdEnd));
+  assert.equal(sim.grab.endHold, true);
+  sim.moveGrab(ro, rdCenter);
+  run(sim, 40);
+  // While holding one end lifted, the log should hang at an inclined angle
+  const hangDiff = Math.abs(oakStock.b[1] - oakStock.a[1]);
+  assert.ok(hangDiff > 0.04, `expected hanging end-hold inclination, got ${hangDiff}`);
+  sim.releaseGrab();
+  run(sim, 60);
+
+  // Hearth pick & ignition works once wood is in the hearth
+  const hDir = [0 - ro[0], 0.025 - ro[1], -0.038 - ro[2]];
+  const hLen = Math.hypot(...hDir);
+  assert.equal(sim.pickHearth(ro, hDir.map(v => v / hLen)), true);
+  assert.equal(sim.ignite(), true);
+});
