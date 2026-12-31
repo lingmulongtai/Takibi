@@ -79,7 +79,10 @@ export class TakibiPipeline {
 
     // Generate startup GPU procedural textures
     const beach = createBeachTerrainTexture(gl, caps.supportsFloatLinear);
-    this.firewood = new Firewood(beach.heightAt);
+    this.beachHeightAt = beach.heightAt;
+    const initAspect = Math.max(1, canvas.clientWidth || window.innerWidth) /
+      Math.max(1, canvas.clientHeight || window.innerHeight);
+    this.firewood = new Firewood(this.beachHeightAt, true, { stock: true, aspect: initAspect });
     this.textures = {
       noise: createNoiseTexture(gl),
       blueNoise: createBlueNoiseTexture(gl),
@@ -131,12 +134,39 @@ export class TakibiPipeline {
 
   setFirewood(firewood) {
     this.firewood = firewood;
+    if (this.renderWidth && this.renderHeight) {
+      this.firewood.updateStockLayout(this.renderWidth / this.renderHeight);
+    }
     this.fireSim.clear();
     this.sparks.clear();
     if (firewood.lit) {
       firewood.pack();
       this.fireSim.warmUp(firewood, 48);
     }
+  }
+
+  resetFirewood(lit = false) {
+    const aspect = this.renderWidth && this.renderHeight
+      ? this.renderWidth / this.renderHeight
+      : 1.6;
+    const next = new Firewood(this.beachHeightAt, lit, { stock: true, aspect });
+    this.setFirewood(next);
+    return next;
+  }
+
+  screenToRay(clientX, clientY, cameraOffset) {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const ndcX = ((clientX - rect.left) * 2 - w) / h;
+    const ndcY = -(((clientY - rect.top) * 2 - h) / h);
+    const cam = this._computeCamera(cameraOffset);
+    const rd = normalize3([
+      cam.right[0] * ndcX + cam.up[0] * ndcY + cam.fwd[0] * cam.focal,
+      cam.right[1] * ndcX + cam.up[1] * ndcY + cam.fwd[1] * cam.focal,
+      cam.right[2] * ndcX + cam.up[2] * ndcY + cam.fwd[2] * cam.focal,
+    ]);
+    return { ro: cam.pos, rd };
   }
 
   triggerSparkBurst(count = 20, boosted = false, origin) {
@@ -181,6 +211,7 @@ export class TakibiPipeline {
     this.canvas.width = displayW;
     this.canvas.height = displayH;
 
+    this.firewood.updateStockLayout(renderW / renderH);
     this._rebuildRenderTargets(renderW, renderH);
     return { renderW, renderH, displayW, displayH };
   }
@@ -297,7 +328,16 @@ export class TakibiPipeline {
     gl.bindVertexArray(null);
   }
 
-  render({ time, dt, cameraOffset, stoke, fireFlicker, windGust = 0.35 }) {
+  render({
+    time,
+    dt,
+    cameraOffset,
+    stoke,
+    fireFlicker,
+    windGust = 0.35,
+    hoverLog = null,
+    hearthHover = false,
+  }) {
     const gl = this.gl;
     const rw = this.renderWidth;
     const rh = this.renderHeight;
@@ -376,6 +416,11 @@ export class TakibiPipeline {
     gl.uniform1i(fwProg.uniform('uGFireTex'), 3);
 
     bindFirewood(gl, fwProg, this.firewood);
+    const grabIndex = this.firewood.grab ? this.firewood.indexOf(this.firewood.grab.log) : -1;
+    const hoverIndex = grabIndex >= 0 ? -1 : this.firewood.indexOf(hoverLog);
+    gl.uniform1i(fwProg.uniform('uHoverLog'), hoverIndex);
+    gl.uniform1i(fwProg.uniform('uGrabLog'), grabIndex);
+    gl.uniform1f(fwProg.uniform('uHearthHover'), hearthHover ? 1.0 : 0.0);
     gl.uniform1f(fwProg.uniform('uPower'), power);
     gl.uniform2f(fwProg.uniform('uResolution'), rw, rh);
     gl.uniform1f(fwProg.uniform('uTime'), time);

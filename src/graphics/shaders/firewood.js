@@ -20,6 +20,8 @@ uniform vec4 uLogPose[${MAX_LOGS}]; // roll, grain seed, material, ignition
 export const FIREWOOD_GLSL = /* glsl */ `
 ${TIMBER_GLSL}
 ${FIREWOOD_UNIFORMS}
+uniform int uHoverLog;
+uniform int uGrabLog;
 
 mat3 logBasis(vec3 axis, float roll) {
   vec3 x = normalize(cross(axis, abs(axis.y) > 0.98 ? vec3(1,0,0) : vec3(0,1,0)));
@@ -60,8 +62,9 @@ int traceFirewood(
   logAmb = vec3(0.0);
   logFire = vec3(0.0);
   logEmissive = vec3(0.0);
-  vec3 closest = ro + rd * max(0.0, dot(vec3(0.0, 0.52, 0.0) - ro, rd));
-  if (distance(closest, vec3(0.0, 0.52, 0.0)) > 1.35) return -1;
+  vec3 boundCenter = vec3(0.0, 0.35, -0.24);
+  vec3 closest = ro + rd * max(0.0, dot(boundCenter - ro, rd));
+  if (distance(closest, boundCenter) > 1.88) return -1;
 
   int hit = -1;
   vec3 q = vec3(0.0);
@@ -178,6 +181,13 @@ int traceFirewood(
     float heat = pose.w * charred * exposure * (0.68 * cracks + 0.28 * split) * (0.21 + fine) * smoothstep(0.16, 0.68, noise3D(q * 22.0 + seed));
     logEmissive = vec3(1.0, 0.087, 0.002) * heat * heat * (6.0 + flk);
   }
+  // Subtle diegetic tactile rim when hovering or holding a log in 3D space (no UI chrome)
+  if (hit == uGrabLog || hit == uHoverLog) {
+    float touchRim = pow(1.0 - saturate(dot(n, -rd)), 2.4);
+    float liftGlow = (hit == uGrabLog) ? 0.30 : 0.17;
+    vec3 rimTint = (hit == uGrabLog) ? vec3(0.95, 0.64, 0.34) : vec3(0.66, 0.52, 0.38);
+    logEmissive += rimTint * (0.045 + touchRim * liftGlow);
+  }
   return hit;
 }
 
@@ -228,6 +238,7 @@ uniform float uSkyExposure;
 uniform float uSunsetStrength;
 uniform float uAmbientBoost;
 uniform float uFireGain;
+uniform float uHearthHover;
 
 uniform sampler2D uNoiseTex;
 uniform sampler2D uBgTex;
@@ -277,6 +288,10 @@ void main() {
       float heat = saturate(uPower * meta * (1.0 + uStoke * 0.55) * pulse * windWave);
       float tempK = mix(900.0, 2320.0, heat);
       emissive = blackbodyColor(tempK) * pow(heat, 1.40) * (6.4 + uStoke * 3.8);
+      if (uHearthHover > 0.01 && uPower < 0.05) {
+        float sparkPulse = 0.65 + 0.35 * sin(uTime * 4.5 + ndc.x * 18.0);
+        emissive += vec3(1.0, 0.24, 0.03) * meta * uHearthHover * sparkPulse * 1.15;
+      }
     }
   } else {
     // Sky, 3D ocean, and wet shoreline swash from Pass 1
