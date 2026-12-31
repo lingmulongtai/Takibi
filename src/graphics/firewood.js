@@ -226,9 +226,8 @@ export class Firewood {
       const half = fuel.length * 0.5;
       const dx = Math.cos(spec.yaw) * half;
       const dz = Math.sin(spec.yaw) * half;
-      const lift = instant ? 0 : 0.025;
-      const ya = this._floorAt(spec.x - dx, spec.z - dz) + fuel.radius * 0.87 + lift;
-      const yb = this._floorAt(spec.x + dx, spec.z + dz) + fuel.radius * 0.87 + lift;
+      const ya = this._floorAt(spec.x - dx, spec.z - dz) + fuel.radius * 0.87;
+      const yb = this._floorAt(spec.x + dx, spec.z + dz) + fuel.radius * 0.87;
       const seed = (this.sequence++ % 97) + 1.3 + spec.slot * 7.1;
       const log = piece(spec.kind, [spec.x - dx, ya, spec.z - dz], [spec.x + dx, yb, spec.z + dz], seed);
       log.stock = true;

@@ -26,6 +26,7 @@ export class InteractionController {
     this._onPointerUp = this._onPointerUp.bind(this);
     this._onPointerLeave = this._onPointerLeave.bind(this);
     this._onWheel = this._onWheel.bind(this);
+    this._onDblClick = this._onDblClick.bind(this);
     this._onContextMenu = this._onContextMenu.bind(this);
     this._onKeyDown = this._onKeyDown.bind(this);
 
@@ -35,6 +36,7 @@ export class InteractionController {
     window.addEventListener('pointercancel', this._onPointerUp);
     window.addEventListener('pointerleave', this._onPointerLeave, { passive: true });
     canvas.addEventListener('wheel', this._onWheel, { passive: false });
+    canvas.addEventListener('dblclick', this._onDblClick);
     canvas.addEventListener('contextmenu', this._onContextMenu);
     window.addEventListener('keydown', this._onKeyDown);
   }
@@ -226,6 +228,19 @@ export class InteractionController {
     }
   }
 
+  _onDblClick(event) {
+    if (this.callbacks.wasPanelJustDismissed?.()) return;
+    const ray = this._rayAt(event.clientX, event.clientY);
+    if (!ray) return;
+    // Double-clicking the hearth (even through stacked logs) strikes sparks to ignite
+    const hit = this.callbacks.pickLog?.(ray.ro, ray.rd);
+    const onHearthLog = hit && !hit.log.stock && Math.hypot(hit.point[0], hit.point[2]) < 0.48;
+    if (onHearthLog || this.callbacks.pickHearth?.(ray.ro, ray.rd)) {
+      this.callbacks.onFirstGesture?.();
+      this.callbacks.onHearthTap?.();
+    }
+  }
+
   _onContextMenu(event) {
     if (this.callbacks.isGrabbing?.() || this.hoverLog) {
       event.preventDefault();
@@ -308,6 +323,7 @@ export class InteractionController {
     window.removeEventListener('pointercancel', this._onPointerUp);
     window.removeEventListener('pointerleave', this._onPointerLeave);
     this.canvas.removeEventListener('wheel', this._onWheel);
+    this.canvas.removeEventListener('dblclick', this._onDblClick);
     this.canvas.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('keydown', this._onKeyDown);
   }

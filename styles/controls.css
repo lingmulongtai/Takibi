@@ -17,7 +17,11 @@
     transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-body.ui-idle .corner-nav,
+body.ui-idle .corner-nav {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
 body.ui-hidden .corner-nav,
 body.is-grabbing .corner-nav {
   opacity: 0;

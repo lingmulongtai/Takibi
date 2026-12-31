@@ -19,21 +19,21 @@ export const STONES = [
 // so all 4 species stay comfortably within reach without crowding the fire.
 export function getStockLayout(aspect = 1.6) {
   if (aspect < 0.85) {
-    // Portrait phone: two tidy rows on the foreground beach right under the user's thumb
+    // Portrait phone: compact staggered foreground rows that stay sharp in focus and inside frame
     return [
-      { slot: 0, kind: 'twig',  x: -0.21, z: -0.68, yaw:  0.18 },
-      { slot: 1, kind: 'pine',  x:  0.20, z: -0.68, yaw: -0.22 },
-      { slot: 2, kind: 'oak',   x: -0.20, z: -0.90, yaw:  0.10 },
-      { slot: 3, kind: 'round', x:  0.19, z: -0.90, yaw: -0.14 },
+      { slot: 0, kind: 'twig',  x: -0.23, z: -0.54, yaw:  0.22 },
+      { slot: 1, kind: 'pine',  x:  0.21, z: -0.52, yaw: -0.26 },
+      { slot: 2, kind: 'oak',   x: -0.20, z: -0.70, yaw:  0.14 },
+      { slot: 3, kind: 'round', x:  0.08, z: -0.85, yaw: -0.08 },
     ];
   }
-  // Landscape / desktop: resting naturally on the left and right foreground beach
-  const side = Math.min(0.76, Math.max(0.56, aspect * 0.45));
+  // Landscape / desktop: cleanly separated left/right pairs in perspective with generous sand margins
+  const side = Math.min(0.86, Math.max(0.68, aspect * 0.52));
   return [
-    { slot: 0, kind: 'twig',  x: -side * 0.86, z: -0.50, yaw:  0.42 },
-    { slot: 1, kind: 'pine',  x: -side * 1.00, z: -0.20, yaw:  1.18 },
-    { slot: 2, kind: 'oak',   x:  side * 0.98, z: -0.22, yaw: -1.12 },
-    { slot: 3, kind: 'round', x:  side * 0.86, z: -0.50, yaw: -0.38 },
+    { slot: 0, kind: 'twig',  x: -side * 0.84, z: -0.48, yaw:  0.16 },
+    { slot: 1, kind: 'pine',  x: -side * 0.96, z: -0.06, yaw:  0.24 },
+    { slot: 2, kind: 'oak',   x:  side * 0.98, z: -0.04, yaw: -0.26 },
+    { slot: 3, kind: 'round', x:  side * 0.88, z: -0.52, yaw: -0.14 },
   ];
 }
 
