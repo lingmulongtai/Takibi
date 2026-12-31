@@ -14,6 +14,29 @@ export const STONES = [
   { center: [ 0.42, -0.035,  0.14], radii: [0.056, 0.023, 0.045] },
 ];
 
+// Natural foreground beach firewood stock slots (one per species).
+// Adapts smoothly between wide desktop shores and narrow portrait phone screens
+// so all 4 species stay comfortably within reach without crowding the fire.
+export function getStockLayout(aspect = 1.6) {
+  if (aspect < 0.85) {
+    // Portrait phone: two tidy rows on the foreground beach right under the user's thumb
+    return [
+      { slot: 0, kind: 'twig',  x: -0.21, z: -0.68, yaw:  0.18 },
+      { slot: 1, kind: 'pine',  x:  0.20, z: -0.68, yaw: -0.22 },
+      { slot: 2, kind: 'oak',   x: -0.20, z: -0.90, yaw:  0.10 },
+      { slot: 3, kind: 'round', x:  0.19, z: -0.90, yaw: -0.14 },
+    ];
+  }
+  // Landscape / desktop: resting naturally on the left and right foreground beach
+  const side = Math.min(0.76, Math.max(0.56, aspect * 0.45));
+  return [
+    { slot: 0, kind: 'twig',  x: -side * 0.86, z: -0.50, yaw:  0.42 },
+    { slot: 1, kind: 'pine',  x: -side * 1.00, z: -0.20, yaw:  1.18 },
+    { slot: 2, kind: 'oak',   x:  side * 0.98, z: -0.22, yaw: -1.12 },
+    { slot: 3, kind: 'round', x:  side * 0.86, z: -0.50, yaw: -0.38 },
+  ];
+}
+
 // Loose crib over the coal bed, with leaning side pieces and kindling.
 // The solver settles this once before the first frame. No pinned endpoints.
 export const PILE = [
