@@ -1,6 +1,6 @@
 /**
- * Minimalist auto-hiding HUD controller for audio balance, twilight mood,
- * quality selection, fullscreen, and zen visibility toggle.
+ * Ultra-minimal corner menu controller for sound balance, twilight mood,
+ * quality selection, hearth reset/ignite, fullscreen, and zen visibility toggle.
  */
 export class ControlsController {
   constructor(initialState, handlers) {
@@ -12,14 +12,16 @@ export class ControlsController {
     this._panelDismissedAt = 0;
 
     this.els = {
-      soundPrompt: document.getElementById('sound-prompt'),
-      hud: document.getElementById('hud'),
+      nav: document.getElementById('corner-nav'),
+      btnMenu: document.getElementById('btn-menu'),
+      drawer: document.getElementById('menu-drawer'),
+      btnRebuild: document.getElementById('btn-rebuild'),
+      btnIgnite: document.getElementById('btn-ignite'),
+      btnRestore: document.getElementById('btn-restore'),
+      hearthStatus: document.getElementById('hearth-status'),
       btnSound: document.getElementById('btn-sound'),
       btnSoundLabel: document.getElementById('btn-sound-label'),
-      btnStoke: document.getElementById('btn-stoke'),
-      btnSettings: document.getElementById('btn-settings'),
       btnFullscreen: document.getElementById('btn-fullscreen'),
-      drawer: document.getElementById('settings-drawer'),
       resolutionReadout: document.getElementById('resolution-readout'),
       sliderFire: document.getElementById('slider-fire'),
       sliderCrackle: document.getElementById('slider-crackle'),
@@ -39,24 +41,33 @@ export class ControlsController {
   }
 
   _bindEvents() {
-    this.els.soundPrompt?.addEventListener('click', () => {
-      this.handlers.onEnableSound?.();
+    this.els.btnMenu?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.notifyActivity();
+      this.setDrawerOpen(!this.drawerOpen);
+    });
+
+    this.els.btnRebuild?.addEventListener('click', () => {
+      this.notifyActivity();
+      this.setDrawerOpen(false);
+      this.handlers.onStartFresh?.();
+    });
+
+    this.els.btnIgnite?.addEventListener('click', () => {
+      this.notifyActivity();
+      this.setDrawerOpen(false);
+      this.handlers.onIgnite?.();
+    });
+
+    this.els.btnRestore?.addEventListener('click', () => {
+      this.notifyActivity();
+      this.setDrawerOpen(false);
+      this.handlers.onRestore?.();
     });
 
     this.els.btnSound?.addEventListener('click', () => {
       this.notifyActivity();
       this.handlers.onToggleSound?.();
-    });
-
-    this.els.btnStoke?.addEventListener('click', () => {
-      this.notifyActivity();
-      this.handlers.onStoke?.();
-    });
-
-    this.els.btnSettings?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.notifyActivity();
-      this.setDrawerOpen(!this.drawerOpen);
     });
 
     this.els.btnFullscreen?.addEventListener('click', () => {
@@ -96,9 +107,9 @@ export class ControlsController {
       });
     }
 
-    // Dismiss settings drawer on outside pointerdown so clicking canvas doesn't also stoke the fire
+    // Dismiss drawer on outside pointerdown without passing clicks through to 3D wood
     document.addEventListener('pointerdown', (event) => {
-      if (this.drawerOpen && this.els.hud && !this.els.hud.contains(event.target)) {
+      if (this.drawerOpen && this.els.nav && !this.els.nav.contains(event.target)) {
         this.markPanelDismissed();
         this.setDrawerOpen(false);
       }
@@ -126,14 +137,26 @@ export class ControlsController {
 
   setSoundState({ unlocked, muted }) {
     document.body.classList.toggle('sound-locked', !unlocked);
-    if (this.els.btnSound) {
-      this.els.btnSound.classList.toggle('is-muted', muted);
-    }
     if (this.els.btnSoundLabel) {
-      this.els.btnSoundLabel.textContent = muted ? '音をつける' : '再生中';
+      this.els.btnSoundLabel.textContent = !unlocked || muted ? '音をつける' : '消音にする';
     }
-    if (unlocked) {
-      this.notifyActivity();
+  }
+
+  syncHearthState({ lit, hasFuel, hasPrevious }) {
+    if (this.els.hearthStatus) {
+      this.els.hearthStatus.textContent = lit
+        ? (hasFuel ? '燃焼中' : '熾火')
+        : (hasFuel ? '着火待ち' : '薪を組む');
+    }
+    if (this.els.btnIgnite) {
+      this.els.btnIgnite.hidden = lit;
+      this.els.btnIgnite.disabled = !hasFuel;
+    }
+    if (this.els.btnRestore) {
+      this.els.btnRestore.hidden = !hasPrevious;
+    }
+    if (this.els.btnRebuild) {
+      this.els.btnRebuild.textContent = lit ? '最初から組む' : '組み直す';
     }
   }
 
@@ -165,9 +188,9 @@ export class ControlsController {
     if (this.els.drawer) {
       this.els.drawer.hidden = !this.drawerOpen;
     }
-    if (this.els.btnSettings) {
-      this.els.btnSettings.classList.toggle('is-active', this.drawerOpen);
-      this.els.btnSettings.setAttribute('aria-expanded', String(this.drawerOpen));
+    if (this.els.btnMenu) {
+      this.els.btnMenu.classList.toggle('is-active', this.drawerOpen);
+      this.els.btnMenu.setAttribute('aria-expanded', String(this.drawerOpen));
     }
     if (this.drawerOpen) {
       document.body.classList.remove('ui-idle');
@@ -186,12 +209,10 @@ export class ControlsController {
   }
 
   toggleZen() {
-    if (document.body.classList.contains('building')) return;
     this.zenHidden = !this.zenHidden;
     document.body.classList.toggle('ui-hidden', this.zenHidden);
     if (this.zenHidden) {
       this.setDrawerOpen(false);
-      this.handlers.onZenHide?.();
     } else {
       this.notifyActivity();
     }
@@ -210,14 +231,10 @@ export class ControlsController {
     document.body.classList.remove('ui-idle');
     if (this.idleTimer) window.clearTimeout(this.idleTimer);
 
-    if (this.drawerOpen || this.fuelOpen || document.body.classList.contains('building')) return;
+    if (this.drawerOpen) return;
 
     this.idleTimer = window.setTimeout(() => {
-      if (
-        !this.drawerOpen &&
-        !document.body.classList.contains('sound-locked') &&
-        !document.body.classList.contains('building')
-      ) {
+      if (!this.drawerOpen && !document.body.classList.contains('is-grabbing')) {
         document.body.classList.add('ui-idle');
       }
     }, this.state.idleHideMs);

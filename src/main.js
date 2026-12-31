@@ -1,4 +1,3 @@
-import { HearthControls } from './ui/hearth.js';
 import { QUALITY_PRESETS, MOOD_PRESETS, DEFAULT_STATE } from './config.js';
 import { TakibiPipeline } from './graphics/pipeline.js';
 import { SoundscapeController } from './audio/soundscape.js';
@@ -19,10 +18,8 @@ function showFallbackError(message) {
   if (loading) loading.hidden = true;
   const fallback = document.getElementById('webgl-fallback');
   const msgEl = document.getElementById('fallback-message');
-  const prompt = document.getElementById('sound-prompt');
   if (msgEl && message) msgEl.textContent = message;
   if (fallback) fallback.hidden = false;
-  if (prompt) prompt.hidden = true;
 }
 
 /**
@@ -67,8 +64,17 @@ function bootstrap() {
   soundscape.setMood(mood.id);
 
   let stokeEnergy = 0;
+  let parkedFirewood = null;
+  let autoUnlockAttempted = false;
 
-  const triggerStoke = () => hearth.stoke();
+  const syncHearthUI = () => {
+    controls.syncHearthState({
+      lit: pipeline.firewood.lit,
+      hasFuel: pipeline.firewood.hasHearthFuel(),
+      hasPrevious: Boolean(parkedFirewood),
+    });
+  };
+
   const onLogImpact = (point, event) => {
     const broken = event === 'break';
     stokeEnergy = Math.min(1.0, stokeEnergy + (broken ? 0.18 : 0.68));
@@ -76,12 +82,17 @@ function bootstrap() {
     if (broken) soundscape.triggerBreak();
     else soundscape.triggerStoke();
   };
+
   const onWoodSound = (kind, strength, point) => {
     if (kind === 'place' || kind === 'settle') {
       soundscape.triggerWoodKnock(strength);
       if (kind === 'settle' && pipeline.firewood.lit && strength > 0.35 && point) {
         pipeline.triggerSparkBurst(Math.round(5 + strength * 10), false, point);
       }
+    } else if (kind === 'poke' && point) {
+      stokeEnergy = Math.min(1.0, stokeEnergy + 0.12 * strength);
+      pipeline.triggerSparkBurst(Math.round(4 + strength * 8), false, point);
+      soundscape.triggerWoodKnock(0.45 * strength);
     }
   };
 
@@ -102,6 +113,12 @@ function bootstrap() {
     }
   };
 
+  const unlockOnFirstGesture = () => {
+    if (autoUnlockAttempted || soundscape.unlocked) return;
+    autoUnlockAttempted = true;
+    enableSound();
+  };
+
   const toggleSound = async () => {
     if (!soundscape.unlocked) {
       await enableSound();
@@ -111,10 +128,46 @@ function bootstrap() {
     controls.setSoundState({ unlocked: true, muted });
   };
 
+  const startFreshPile = () => {
+    if (pipeline.firewood.lit && !parkedFirewood) {
+      parkedFirewood = pipeline.firewood;
+    }
+    pipeline.resetFirewood(false);
+    stokeEnergy = 0;
+    soundscape.setFirePower(0);
+    syncHearthUI();
+  };
+
+  const restoreParkedPile = () => {
+    if (!parkedFirewood) return;
+    const prev = parkedFirewood;
+    parkedFirewood = null;
+    pipeline.setFirewood(prev);
+    stokeEnergy = 0;
+    soundscape.setFirePower(prev.power);
+    syncHearthUI();
+  };
+
+  const ignitePile = () => {
+    if (pipeline.firewood.lit) return false;
+    if (!pipeline.firewood.ignite()) {
+      // Flint strike spark feedback even when no wood has been placed yet
+      pipeline.triggerSparkBurst(5, false, [0, 0.08, -0.02]);
+      soundscape.triggerWoodKnock(0.35);
+      return false;
+    }
+    parkedFirewood = null;
+    pipeline.triggerSparkBurst(16, true, [0, 0.09, -0.02]);
+    soundscape.triggerStoke();
+    syncHearthUI();
+    return true;
+  };
+
   const controls = new ControlsController(DEFAULT_STATE, {
-    onEnableSound: enableSound,
+    onStartFresh: startFreshPile,
+    onIgnite: ignitePile,
+    onRestore: restoreParkedPile,
     onToggleSound: toggleSound,
-    onStoke: triggerStoke,
     onVolumeChange: (channel, val) => soundscape.setVolume(channel, val),
     onMoodChange: (moodId) => {
       if (MOOD_PRESETS[moodId]) {
@@ -130,31 +183,59 @@ function bootstrap() {
         controls.setResolutionReadout(quality.label, pipeline.renderWidth, pipeline.renderHeight);
       }
     },
-    onZenHide: () => hearth?.closeIfNotBuilding(),
   });
 
   controls.setResolutionReadout(quality.label, pipeline.renderWidth, pipeline.renderHeight);
-
-  const hearth = new HearthControls(pipeline, controls, power => {
-    stokeEnergy = 0;
-    soundscape.setFirePower(power);
-  });
+  syncHearthUI();
 
   const interaction = new InteractionController(canvas, {
-    getFocal: () => pipeline.focal,
     onUserActivity: () => controls.notifyActivity(),
-    onCanvasTap: ({ nearFire }) => {
-      if (controls.wasPanelJustDismissed() || hearth.isBuilding) return;
-      if (!soundscape.unlocked) {
-        enableSound();
-        if (nearFire) triggerStoke();
-        return;
+    onFirstGesture: unlockOnFirstGesture,
+    wasPanelJustDismissed: () => controls.wasPanelJustDismissed(),
+    screenToRay: (x, y, camOffset) => pipeline.screenToRay(x, y, camOffset),
+    pickLog: (ro, rd) => pipeline.firewood.pick(ro, rd),
+    pickHearth: (ro, rd) => pipeline.firewood.pickHearth(ro, rd),
+    canIgniteAt: (ro, rd) =>
+      !pipeline.firewood.lit && pipeline.firewood.hasHearthFuel() && pipeline.firewood.pickHearth(ro, rd),
+    isGrabbing: () => Boolean(pipeline.firewood.grab),
+    onStartGrab: (hit, ro, rd) => {
+      const ok = pipeline.firewood.startGrab(hit, ro, rd);
+      if (ok) {
+        soundscape.triggerWoodKnock(0.42);
+        syncHearthUI();
       }
-      if (nearFire) {
-        triggerStoke();
+      return ok;
+    },
+    onMoveGrab: (ro, rd) => pipeline.firewood.moveGrab(ro, rd),
+    onRotateGrab: (delta) => pipeline.firewood.rotateGrab(delta),
+    onTiltGrab: (delta) => pipeline.firewood.tiltGrab(delta),
+    onReleaseGrab: () => {
+      pipeline.firewood.releaseGrab();
+      syncHearthUI();
+    },
+    onHearthTap: () => {
+      if (!pipeline.firewood.lit) {
+        ignitePile();
+      } else {
+        stokeEnergy = Math.min(1.0, stokeEnergy + 0.28);
+        pipeline.triggerSparkBurst(10, false, [0, 0.14, -0.02]);
+        soundscape.triggerBreak(0.45);
       }
     },
-    onStoke: triggerStoke,
+    onSpaceAction: () => {
+      if (!pipeline.firewood.lit) {
+        ignitePile();
+      } else {
+        const kinds = ['twig', 'pine', 'oak', 'round'];
+        const pick = kinds[pipeline.firewood.sequence % kinds.length];
+        pipeline.firewood.add(pick);
+        syncHearthUI();
+      }
+    },
+    onToggleRebuild: () => {
+      if (!pipeline.firewood.lit && parkedFirewood) restoreParkedPile();
+      else startFreshPile();
+    },
     onToggleSound: toggleSound,
     onToggleFullscreen: () => controls.toggleFullscreen(),
     onToggleZen: () => controls.toggleZen(),
@@ -178,6 +259,7 @@ function bootstrap() {
   let fpsLastCheck = startTime;
   let rafId = null;
   let contextLost = false;
+  let lastHearthSig = '';
 
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
@@ -210,7 +292,12 @@ function bootstrap() {
     const elapsed = (now - startTime) * 0.001;
 
     pipeline.firewood.advance(dt, onLogImpact, onWoodSound);
-    hearth.update();
+
+    const hearthSig = `${pipeline.firewood.lit}:${pipeline.firewood.hasHearthFuel()}:${Boolean(parkedFirewood)}`;
+    if (hearthSig !== lastHearthSig) {
+      lastHearthSig = hearthSig;
+      syncHearthUI();
+    }
 
     // Smooth exponential decay of manual stoke boost
     stokeEnergy *= Math.exp(-dt * 0.72);
@@ -227,6 +314,8 @@ function bootstrap() {
       stoke: stokeEnergy,
       fireFlicker,
       windGust,
+      hoverLog: interaction.hoverLog,
+      hearthHover: interaction.hearthHover,
     });
     hideLoadingScreen();
 
